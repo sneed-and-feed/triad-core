@@ -1,19 +1,34 @@
 cff-version: 1.2.0
 message: "If you use triad-core in your research or engineering systems, please cite it using the metadata below."
-title: "triad-core: Universal Proof-Carrying Triad SIMD Kernel"
+type: software
+title: "triad-core: Proof-Carrying Lie-Group & Discrete Morse SIMD Kernel"
 version: 0.1.0
-date-released: 2026-10-25
+date-released: 2026-11-29
 authors:
   - family-names: "Cohen"
     given-names: "Noah"
 license: CC0-1.0
 repository-code: "https://github.com/sneed-and-feed/triad-core"
 url: "https://github.com/sneed-and-feed/triad-core"
+abstract: >-
+  Standalone proof-carrying numerical kernel for invariant-preserving Lie-group
+  integration on S^(C-1), SO(16), SO(6), and SE(2), paired with causal 3-point
+  discrete Morse outlier gating inside an 894,912-byte (873.94 KB), 64-byte-aligned
+  static SRAM arena with zero dynamic heap allocations. Unifies 1,198 lines of
+  machine-checked Lean 4 proofs (Theorems 2.1-2.11, zero sorry), a zero-dependency
+  #![no_std] Rust Quad-SIMD library (x86_64 AVX2+FMA / SSE2, aarch64 NEON, wasm32
+  simd128, scalar), a 25-symbol ANSI C99/C11 ABI, zero-copy Python/NumPy ctypes
+  bindings, and an offline HTML5 3D Canvas & Telemetry Studio.
 keywords:
   - lean4
   - formal-verification
+  - rust
   - no-std
   - simd
-  - lie-algebra
+  - c-abi
+  - lie-groups
+  - cayley-transform
+  - kelvin-mandel
   - discrete-morse-theory
   - cellular-sheaves
+  - embedded-systems

@@ -1,7 +1,7 @@
 {
-  "schema_version": "1.0.0",
+  "schema_version": "1.1.0",
   "verifier": "Broadcom BCM2712 Cortex-A76 Hardware Cache Verifier (scripts/verify_bcm2712_arena.py)",
-  "timestamp_utc": "2026-10-25T18:36:02Z",
+  "timestamp_utc": "2026-11-30T00:58:32Z",
   "hardware_target": "Broadcom BCM2712 (Raspberry Pi 5)",
   "cpu_core": "ARM Cortex-A76 (ARMv8.2-A)",
   "bcm2712_cache_geometry": {
@@ -37,53 +37,70 @@
   "arenas": {
     "triad_core": {
       "arena_struct": "TriadUniversalArena",
-      "spoke": "triad_core",
-      "description": "Universal 6-Vertical Triad SIMD Fixed SRAM Arena",
-      "arena_size_bytes": 1048576,
-      "arena_size_kb": 1024.0,
+      "module": "triad-core",
+      "description": "Universal 6-Operator Triad SIMD Fixed SRAM Arena (24 64-byte-aligned partitions)",
+      "arena_size_bytes": 894912,
+      "arena_size_kb": 873.94,
+      "arena_cache_lines": 13983,
+      "arena_partitions": 24,
       "arena_max_ceiling_bytes": 1258291,
       "arena_alignment_bytes": 64,
       "total_references": 50000000,
-      "simulation_wall_time_sec": 1.5158,
-      "throughput_refs_per_sec": 32986363.0,
+      "simulation_wall_time_sec": 1.2112,
+      "throughput_refs_per_sec": 41281861.2,
       "l1d": {
-        "hits": 29026562,
-        "misses": 20973438,
-        "hit_rate_pct": 58.05
+        "hits": 46687438,
+        "misses": 3312562,
+        "hit_rate_pct": 93.37
       },
       "l2": {
-        "hits": 18460713,
-        "misses": 2512725,
-        "hit_rate_pct": 88.02
+        "hits": 2398090,
+        "misses": 914472,
+        "hit_rate_pct": 72.39
       },
       "l3": {
-        "hits": 2496341,
-        "misses": 16384,
-        "hit_rate_pct": 99.35
+        "hits": 900489,
+        "misses": 13983,
+        "hit_rate_pct": 98.47
       },
-      "lld_miss_rate_pct": 0.03277,
+      "lld_miss_rate_pct": 0.02797,
       "target_lld_miss_rate_pct": 0.05,
       "target_achieved": true,
       "allocator_static_audit": {
         "audited": true,
-        "target_binary": "c:/Users/x/Documents/antigravity/triad-core/rust/triad_core_rs/target/release/triad_core_rs.dll",
+        "target_binary": "rust/triad_core_rs/target/release/triad_core_rs.dll",
         "heap_allocators_imported": [],
+        "exported_symbols_count": 25,
         "stepping_symbols_verified": [
           "skew_triad_step_f32",
           "slow_fast_cascade_k16_f32",
           "cayley_rotor_so16_step_f32",
+          "cayley_rotor_so16_vectors_f32",
+          "compute_spatial_mad_floor_256_c",
           "beltrami_morse_gate_f32",
+          "morse_gate_step_1d_f32",
           "kelvin_mandel_so6_rotor_f32",
-          "contact_sheaf_se2_step_f32"
+          "kelvin_mandel_so6_rotor_f64",
+          "rotate_stiffness_so6_f64",
+          "contact_sheaf_se2_step_f32",
+          "continuity_clutter_filter_f32",
+          "triad_arena_size_bytes",
+          "triad_arena_init",
+          "triad_arena_reset",
+          "triad_arena_step",
+          "triad_arena_global"
         ],
-        "stealth_symbols_verified": [
+        "domain_alias_symbols_verified": [
           "so_skew_tiebreaker_f32",
           "spherical_cascade_integrator_f32",
           "cayley_attitude_update_f32",
           "morse_innovation_gate_f32",
           "anisotropic_stiffness_rotor_f32",
-          "rigid_contact_coboundary_solver_f32"
+          "anisotropic_stiffness_rotor_f64",
+          "rigid_contact_coboundary_solver_f32",
+          "triad_universal_arena_global"
         ],
+        "missing_c_abi_symbols": [],
         "dynamic_allocations_detected": 0,
         "status": "ZERO_DYNAMIC_ALLOCATIONS_VERIFIED"
       }
@@ -92,10 +109,11 @@
   "summary": {
     "total_arenas_verified": 1,
     "total_references_simulated": 50000000,
-    "mean_lld_miss_rate_pct": 0.03277,
-    "max_lld_miss_rate_pct": 0.03277,
+    "mean_lld_miss_rate_pct": 0.02797,
+    "max_lld_miss_rate_pct": 0.02797,
     "target_threshold_pct": 0.05,
     "all_cache_targets_passed": true,
+    "all_c_abi_symbols_exported": true,
     "all_allocator_audits_passed": true,
     "overall_verification_status": "PASS"
   }

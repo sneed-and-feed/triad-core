@@ -3,11 +3,14 @@ __pycache__/
 *.py[cod]
 *$py.class
 
-# C extensions
+# C / Rust dynamic & link artifacts
 *.so
 *.pyd
 *.dll
 *.dylib
+*.pdb
+*.exp
+*.dll.lib
 
 # Distribution / packaging
 .Python
@@ -29,8 +32,10 @@ share/python-wheels/
 *.egg
 MANIFEST
 
-# Pytest & tests
+# Pytest, linters & type checkers
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
 .coverage
 htmlcov/
 
@@ -51,7 +56,6 @@ Cargo.lock
 .lake/
 *.olean
 *.ilean
-*.c
 
 # OS artifacts
 .DS_Store

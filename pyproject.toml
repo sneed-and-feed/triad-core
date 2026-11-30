@@ -1,20 +1,33 @@
 [build-system]
-requires = ["setuptools>=61.0"]
+requires = ["setuptools>=77.0.3"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "triad-core"
 version = "0.1.0"
-description = "Standalone, zero-dependency, proof-carrying Lean 4 + #![no_std] Rust SIMD + Python FFI library unifying 6 core mathematical primitives"
+description = "Proof-carrying Lean 4 + zero-dependency #![no_std] Rust SIMD + C99/Python FFI library unifying six invariant-preserving numerical primitives"
 readme = "README.md"
 authors = [
-    { name = "DarkSnail Research Consortium" }
+    { name = "Noah Cohen" },
 ]
-license = { text = "CC0-1.0" }
+license = "CC0-1.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+keywords = [
+    "lean4",
+    "formal-verification",
+    "no-std",
+    "simd",
+    "ffi",
+    "lie-algebra",
+    "discrete-morse-theory",
+    "cellular-sheaves",
+]
 classifiers = [
     "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
     "Intended Audience :: Science/Research",
-    "License :: CC0 1.0 Universal (CC0 1.0) Public Domain Dedication",
+    "Programming Language :: C",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
@@ -23,8 +36,9 @@ classifiers = [
     "Programming Language :: Python :: 3.14",
     "Programming Language :: Rust",
     "Topic :: Scientific/Engineering :: Mathematics",
+    "Topic :: Scientific/Engineering :: Physics",
+    "Typing :: Typed",
 ]
-requires-python = ">=3.9"
 dependencies = [
     "numpy>=1.22.0",
 ]
@@ -34,9 +48,21 @@ dev = [
     "pytest>=7.0.0",
 ]
 
+[project.urls]
+Homepage = "https://github.com/sneed-and-feed/triad-core"
+Repository = "https://github.com/sneed-and-feed/triad-core"
+Documentation = "https://github.com/sneed-and-feed/triad-core"
+Issues = "https://github.com/sneed-and-feed/triad-core/issues"
+
+[project.scripts]
+triad-benchmark = "triad_core.benchmark:main"
+
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["triad_core*"]
+
+[tool.setuptools.package-data]
+triad_core = ["py.typed", "*.dll", "*.so", "*.dylib"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

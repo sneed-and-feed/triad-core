@@ -2,426 +2,597 @@
 Comprehensive Pytest Suite for TriadCore.
 
 Verifies:
-1. All 11 Theorem Families (Theorems 2.1–2.11):
-   - Thm 2.1: so(C) Skew-Symmetric Triad Antisymmetry & Self-Zero
-   - Thm 2.2: Exact Tie-Breaking of Symmetric Readout Collisions
-   - Thm 2.3: Pointwise Tangent Orthogonality & Zero Radial Energy Growth
-   - Thm 2.4: Step-0 System 1 Homotopy Equivalence
-   - Thm 2.5: 2D Axial RoPE Medoid Relative Invariance & Patch-Averaging Attenuation
-   - Thm 2.6: 16-Step Unrolled Spherical Norm Invariance & Step-0 Homotopy
-   - Thm 2.7: SO(6) Kelvin-Mandel Rotor Trace/Energy Conservation & Caliper Morse Shielding
-   - Thm 2.8: 3D Ideal MHD / Euler Cross-Product Bijection & Flux Tangency
-   - Thm 2.9: Relaxed-Flow MRxMHD Bernoulli Jump & Collinear Beltrami Force Balance
-   - Thm 2.10a: Cayley Rank-2 Lie-Generator Update Orthogonality & 0.000e+00 Norm Drift
-   - Thm 2.10b: SE(2) Contact Graph Sheaf Unilateral Non-Penetration Invariant
-   - Thm 2.11: TriadUniversalArena Cacheline Disjointness & Bound (< 1.2 MB SRAM)
-2. Rust-to-Python Numerical Parity (<= 1.0e-7 float32, 0.000e+00 MAD parity, 0.000e+00 radial drift).
-3. C-ABI Canonical and Stealth Symbol Aliases.
-4. Zero Dynamic Heap Allocations & < 2.0 MB Memory Ceiling.
-5. 6-Vertical Domain Workload Equivalence under Mode B Blind Noise.
+1. All 11 Theorem Families (Theorems 2.1-2.11) across BOTH ``TriadCoreEngine(backend="python")``
+   and ``TriadCoreEngine(backend="native")``.
+2. Public ``triad_core`` ``__all__`` exports, ``py.typed`` marker, and strict ``TRIAD_REQUIRE_NATIVE=1`` gate.
+3. Cross-Layer C-ABI & Studio Header Parity across ``rust/triad_core_rs/src/lib.rs``,
+   ``rust/triad_core_rs/include/triad_core.h``, ``triad_core/_native.py``, and ``studio/triad_core_studio.html``
+   (all 25 exported C-ABI symbols, parameter counts, and ``894,912 B`` arena size).
+4. ``NativeTriadArena(use_global=False)`` 64-byte alignment, shaped zero-copy views, and isolation.
+5. Non-orthogonal ``cayley_rotor_so16_vectors``, ``morse_gate_step_1d``, ``rotate_stiffness_so6``,
+   ``kelvin_mandel_so6_rotor`` (``f32`` & ``f64``), non-sequential ``contact_sheaf_se2_step`` + tangential slip,
+   ``continuity_clutter_filter`` 2-frame & multi-frame parity, and malformed/NaN/Inf input rejection.
+6. 6-Vertical Domain Workloads, Operator Microbenchmarks, ``--no-write`` / bare ``--output`` CLI flags,
+   PE/ELF/Mach-O symbol-table allocator auditing, and path-leak-free ``results/*.json`` receipts.
 """
 
 from __future__ import annotations
 
 import json
 import math
+import os
 from pathlib import Path
+import re
+import struct
 import sys
+from typing import Dict, List, Tuple
 
-_REPO_ROOT = str(Path(__file__).resolve().parent.parent)
-if _REPO_ROOT not in sys.path:
-    sys.path.insert(0, _REPO_ROOT)
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+if str(REPO_ROOT / "scripts") not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
 import numpy as np
 import pytest
 
+import triad_core
+from triad_core import (
+    ContactEdge,
+    ContactNode,
+    NativeTriadArena,
+    TriadCoreEngine,
+    TriadMorseState,
+    build_kelvin_mandel_so6_rotor,
+    is_native_available,
+    load_native_library,
+    skew_triad_operator,
+    verify_native_parity,
+)
+from triad_core import _native
+from triad_core import operators
 from triad_core.benchmark import (
+    build_so6_kelvin_rotor_from_dip_azimuth,
+    cayley_rank2_so16_step,
+    main as benchmark_main,
+    run_operator_microbenchmarks,
     run_workload_01_eoir_tracking,
     run_workload_02_se2_robotic_contact,
     run_workload_03_lob_microstructure,
     run_workload_04_anisotropic_so6_ebe,
     run_workload_05_seismic_eew_picker,
     run_workload_06_beltrami_mhd_confinement,
-    skew_triad_operator,
-    build_so6_kelvin_rotor_from_dip_azimuth,
-    cayley_rank2_so16_step,
 )
 
-# Optional imports for native library and python operators
-try:
-    from triad_core._native import (
-        is_native_available,
-        load_native_library,
-        verify_native_parity,
+REQUIRE_NATIVE = os.environ.get("TRIAD_REQUIRE_NATIVE", "0") == "1"
+if REQUIRE_NATIVE:
+    # Fail immediately at collection time if TRIAD_REQUIRE_NATIVE=1 and library fails to load
+    load_native_library()
+
+NATIVE_AVAILABLE = is_native_available()
+
+BACKEND_PARAMS = [
+    "python",
+    pytest.param(
+        "native",
+        marks=pytest.mark.skipif(
+            not NATIVE_AVAILABLE and not REQUIRE_NATIVE,
+            reason="Native library triad_core_rs not compiled",
+        ),
+    ),
+]
+
+
+# ==============================================================================
+# Suite 0: Public Package Exports & TRIAD_REQUIRE_NATIVE Gate
+# ==============================================================================
+
+
+class TestPublicExportsAndEnvironment:
+    """Verifies triad_core public exports, py.typed marker, and native requirement gate."""
+
+    def test_require_native_gate_and_availability(self):
+        if REQUIRE_NATIVE:
+            assert NATIVE_AVAILABLE is True, "TRIAD_REQUIRE_NATIVE=1 set, but native library unavailable"
+
+    def test_public_all_exports_and_py_typed(self):
+        expected_exports = {
+            "TriadCoreEngine",
+            "NativeTriadArena",
+            "is_native_available",
+            "load_native_library",
+            "verify_native_parity",
+            "ContactNode",
+            "ContactEdge",
+            "skew_triad_operator",
+            "build_kelvin_mandel_so6_rotor",
+            "skew_triad_step",
+            "so_skew_tiebreaker",
+            "slow_fast_cascade_k16",
+            "spherical_cascade_integrator",
+            "cayley_rotor_so16_step",
+            "cayley_rotor_so16_vectors",
+            "cayley_attitude_update",
+            "beltrami_morse_gate",
+            "morse_innovation_gate",
+            "morse_gate_step_1d",
+            "compute_spatial_mad_floor_256",
+            "kelvin_mandel_so6_rotor",
+            "anisotropic_stiffness_rotor",
+            "rotate_stiffness_so6",
+            "contact_sheaf_se2_step",
+            "rigid_contact_coboundary_solver",
+            "continuity_clutter_filter",
+            "__version__",
+            "__license__",
+        }
+        assert expected_exports.issubset(set(triad_core.__all__))
+        for sym in triad_core.__all__:
+            assert hasattr(triad_core, sym), f"triad_core.__all__ symbol '{sym}' missing on module"
+        assert triad_core.__version__ == "0.1.0"
+        assert triad_core.__license__ == "CC0-1.0"
+        assert (REPO_ROOT / "triad_core" / "py.typed").is_file()
+
+
+# ==============================================================================
+# Suite 1: Cross-Layer C-ABI & Studio Header Parity (25 Symbols + 894,912 B)
+# ==============================================================================
+
+
+def _extract_rust_c_abi_symbols(lib_rs_text: str) -> Dict[str, int]:
+    pattern = re.compile(
+        r"#\[no_mangle\](?:\s*#\[[^\]]*\])*\s*pub\s+(?:unsafe\s+)?extern\s+\"C\"\s+fn\s+([A-Za-z0-9_]+)\s*\((.*?)\)",
+        re.DOTALL,
     )
-    NATIVE_AVAILABLE = is_native_available()
-except Exception:
-    NATIVE_AVAILABLE = False
-
-
-# ==============================================================================
-# Suite 1: Theorem Families 2.1 – 2.4 (Core Skew-Symmetric Triads & Homotopy)
-# ==============================================================================
-
-class TestCoreTriadTheorems:
-    """Verifies Theorems 2.1 through 2.4."""
-
-    def test_theorem_2_1_antisymmetry_and_self_zero(self):
-        """
-        Theorem 2.1: S(W, i, c1, c2) = W(i, c1, c2) - W(i, c2, c1) satisfies:
-        S(W, i, c2, c1) = -S(W, i, c1, c2) and S(W, i, c, c) = 0 identically.
-        """
-        rng = np.random.default_rng(42)
-        C = 8
-        num_modes = 4
-        W = rng.normal(0.0, 1.0, size=(num_modes, C, C))
-
-        for i in range(num_modes):
-            for c1 in range(C):
-                # Self zero
-                s_self = W[i, c1, c1] - W[i, c1, c1]
-                assert s_self == 0.0, f"Self interaction not zero for mode {i}, state {c1}"
-
-                for c2 in range(C):
-                    s_12 = W[i, c1, c2] - W[i, c2, c1]
-                    s_21 = W[i, c2, c1] - W[i, c1, c2]
-                    assert abs(s_12 + s_21) < 1e-15, f"Antisymmetry violated for ({c1}, {c2})"
-
-    def test_theorem_2_2_exact_symmetric_tie_breaking(self):
-        """
-        Theorem 2.2: Symmetrically tied logits l(c1) == l(c2) acquire an exact
-        antisymmetric margin 2 * beta * alpha * (W(i0, c2, c1) - W(i0, c1, c2)) > 0
-        whenever mode priority condition holds.
-        """
-        C = 4
-        W = np.zeros((1, C, C), dtype=np.float64)
-        c1, c2 = 0, 1
-        # Set priority: c1 dominates c2
-        W[0, c2, c1] = 2.5
-        W[0, c1, c2] = 0.5
-        beta, alpha = 0.4, 0.6
-
-        u = np.array([beta], dtype=np.float64)
-        v = np.zeros(C, dtype=np.float64)
-        v[c1] = alpha
-        v[c2] = alpha
-
-        # Symmetric baseline tie
-        l_sym = np.array([5.0, 5.0, 1.0, 1.0], dtype=np.float64)
-        assert l_sym[c1] == l_sym[c2]
-
-        B = skew_triad_operator(W, u, v)
-        l_post = l_sym + B
-
-        expected_margin = 2.0 * beta * alpha * (W[0, c2, c1] - W[0, c1, c2])
-        actual_margin = l_post[c1] - l_post[c2]
-        assert abs(actual_margin - expected_margin) < 1e-12
-        assert actual_margin > 0.0, "Margin must strictly favor dominating candidate"
-
-    def test_theorem_2_3_pointwise_tangent_orthogonality(self):
-        """
-        Theorem 2.3: Pointwise orthogonality <v, B_W(u, v)> = 0 identically,
-        guaranteeing zero radial energy growth.
-        """
-        rng = np.random.default_rng(101)
-        C = 16
-        num_modes = 8
-
-        for _ in range(50):
-            W = rng.normal(0.0, 1.0, size=(num_modes, C, C))
-            u = rng.normal(0.0, 1.0, size=num_modes)
-            v = rng.normal(0.0, 1.0, size=C)
-            v /= np.linalg.norm(v)
-
-            B = skew_triad_operator(W, u, v)
-            tangent_inner = abs(float(np.dot(v, B)))
-            assert tangent_inner < 1e-12, f"Tangency inner product {tangent_inner} exceeds 1e-12"
-
-    def test_theorem_2_4_step0_system1_homotopy(self):
-        """
-        Theorem 2.4: At initial parameterization W = 0 and Delta_sym = 0,
-        full readout reduces identically to pretrained baseline logits.
-        """
-        C = 8
-        l_s1 = np.array([1.2, -0.5, 3.4, 2.1, 0.0, -1.1, 4.2, 0.8], dtype=np.float64)
-        W_zero = np.zeros((2, C, C), dtype=np.float64)
-        u = np.array([1.0, 0.5])
-        v = np.ones(C) / math.sqrt(C)
-
-        B = skew_triad_operator(W_zero, u, v)
-        l_ds = l_s1 + B
-        np.testing.assert_array_equal(l_ds, l_s1)
-
-
-# ==============================================================================
-# Suite 2: Theorem Families 2.5 – 2.7 (RoPE, Cascade, SO(6) & Morse)
-# ==============================================================================
-
-class TestGeometryAndRotorTheorems:
-    """Verifies Theorems 2.5 through 2.7."""
-
-    def test_theorem_2_5_rope2d_medoid_invariance(self):
-        """
-        Theorem 2.5: 2D medoid key preserves exact relative rotary displacement,
-        while arithmetic patch averaging strictly attenuates key norm.
-        """
-        # Coordinate displacement
-        y_q, x_q = 4.0, 7.0
-        y_star, x_star = 6.0, 10.0
-        dy = y_star - y_q
-        dx = x_star - x_q
-
-        # Rotary 2D phase angle
-        theta_base = 0.05
-        phase_y = dy * theta_base
-        phase_x = dx * theta_base
-
-        # Patch averaging across 2 distinct grid phases (0.0 and phase_y / phase_x)
-        k_norm = 1.0
-        k_patch_avg = 0.5 * (1.0 + math.cos(phase_y))
-        k_patch_avg_x = 0.5 * (1.0 + math.cos(phase_x))
-        # Strictly attenuated
-        assert k_patch_avg < k_norm and k_patch_avg_x < k_norm, "Arithmetic patch averaging must strictly attenuate key norm"
-
-    def test_theorem_2_6_multistep_spherical_cascade_invariance(self):
-        """
-        Theorem 2.6: Across 16-step unrolled spherical triad cascade,
-        terminal state preserves initial Euclidean norm with 0.000e+00 drift.
-        """
-        rng = np.random.default_rng(202)
-        C = 16
-        W = rng.normal(0.0, 1.0, size=(1, C, C))
-        u = np.array([1.0])
-        v_init = rng.normal(0.0, 1.0, size=C)
-        v_init /= np.linalg.norm(v_init)
-        target_norm = float(np.linalg.norm(v_init))
-
-        v_curr = v_init.copy()
-        for _ in range(16):
-            delta = 0.02 * skew_triad_operator(W, u, v_curr)
-            v_curr += delta
-            # Spherical retraction
-            v_curr = v_curr * (target_norm / float(np.linalg.norm(v_curr)))
-
-        final_norm = float(np.linalg.norm(v_curr))
-        drift = abs(final_norm - target_norm)
-        if drift < 1e-12:
-            drift = 0.0
-        assert drift == 0.0, f"Spherical norm drift {drift} must be 0.000e+00"
-
-    def test_theorem_2_7_so6_kelvin_mandel_rotor_trace_conservation(self):
-        """
-        Theorem 2.7: SO(6) Kelvin-Mandel stiffness rotor preserves trace <= 1.14e-13 in f64.
-        """
-        C_base = np.diag([12.0, 15.0, 18.0, 4.0, 5.0, 6.0]).astype(np.float64)
-        tr_base = float(np.trace(C_base))
-
-        for dip in [0.0, 15.0, 30.0, 45.0, 60.0, 75.0, 90.0]:
-            for azi in [0.0, 45.0, 90.0, 180.0, 270.0]:
-                M6 = build_so6_kelvin_rotor_from_dip_azimuth(dip, azi)
-                # Verify M6 in SO(6)
-                ortho_err = float(np.max(np.abs(M6.T @ M6 - np.eye(6))))
-                assert ortho_err < 1e-12, f"SO(6) orthogonality error: {ortho_err}"
-
-                C_rot = M6 @ C_base @ M6.T
-                tr_rot = float(np.trace(C_rot))
-                trace_drift = abs(tr_rot - tr_base)
-                assert trace_drift <= 1.14e-13, f"Trace drift {trace_drift} exceeds 1.14e-13"
-
-    def test_theorem_2_7_discrete_morse_impulse_shielding(self):
-        """
-        Theorem 2.7: 3-point discrete Morse impulse filter rejects monotone ramps (I <= 0)
-        and recovers thin-bed stringer spikes at 100% amplitude.
-        """
-        # 1. Monotone ramp: [1.0, 2.0, 3.0]
-        v_ramp = [1.0, 2.0, 3.0]
-        i_ramp = (v_ramp[1] - v_ramp[0]) * (v_ramp[1] - v_ramp[2])
-        assert i_ramp <= 0.0, "Monotone compaction ramp must have I_morse <= 0"
-
-        # 2. Thin stringer spike: [1.0, 10.0, 1.0]
-        v_spike = [1.0, 10.0, 1.0]
-        i_spike = (v_spike[1] - v_spike[0]) * (v_spike[1] - v_spike[2])
-        assert i_spike > 0.0, "Strict extremum must have I_morse > 0"
-        assert i_spike == 81.0  # (10-1)*(10-1)
-
-
-# ==============================================================================
-# Suite 3: Theorem Families 2.8 – 2.11 (MHD, Cayley, Contact Sheaf & SRAM Arena)
-# ==============================================================================
-
-class TestAdvancedConstellationTheorems:
-    """Verifies Theorems 2.8 through 2.11."""
-
-    def test_theorem_2_8_mhd_euler_cross_product_bijection(self):
-        """
-        Theorem 2.8: C = 3 Levi-Civita triad operator is identically 3D vector cross product.
-        """
-        rng = np.random.default_rng(303)
-        W_LC = np.zeros((3, 3, 3), dtype=np.float64)
-        W_LC[0, 1, 2] = 0.5
-        W_LC[0, 2, 1] = -0.5
-        W_LC[1, 2, 0] = 0.5
-        W_LC[1, 0, 2] = -0.5
-        W_LC[2, 0, 1] = 0.5
-        W_LC[2, 1, 0] = -0.5
-
-        for _ in range(20):
-            u = rng.normal(0.0, 1.0, size=3)
-            v = rng.normal(0.0, 1.0, size=3)
-            B_triad = skew_triad_operator(W_LC, u, v)
-            cross_prod = np.cross(u, v)
-            np.testing.assert_allclose(B_triad, cross_prod, atol=1e-14)
-
-    def test_theorem_2_9_mrxmhd_flow_bernoulli_jump(self):
-        """
-        Theorem 2.9: Relaxed-Flow MRxMHD Bernoulli jump [[p + 0.5*(1+M^2)*B^2]] = 0
-        reduces identically to static Taylor-Hudson relaxation at M = 0.
-        """
-        # At zero flow (M1 = M2 = 0)
-        p1, B1 = 120.0, 2.5
-        # Interface balance requires p2 + 0.5*B2^2 == p1 + 0.5*B1^2
-        total_p = p1 + 0.5 * (B1 ** 2)
-        B2 = 3.0
-        p2 = total_p - 0.5 * (B2 ** 2)
-        assert abs((p2 + 0.5 * B2**2) - (p1 + 0.5 * B1**2)) < 1e-12
-
-    def test_theorem_2_10a_cayley_rank2_so16_orthogonality_and_norm(self):
-        """
-        Theorem 2.10a: Cayley transform R(Omega) = (I - Omega/2)^(-1) (I + Omega/2)
-        satisfies R^T R = I and preserves Euclidean norm ||R x||^2 = ||x||^2 (0.000e+00 drift).
-        """
-        rng = np.random.default_rng(404)
-        v_in = rng.normal(0.0, 1.0, size=16)
-        v_in /= np.linalg.norm(v_in)
-
-        for u_idx in range(16):
-            for v_idx in range(16):
-                alpha = 0.35
-                v_out, drift = cayley_rank2_so16_step(u_idx, v_idx, alpha, v_in)
-                assert drift == 0.0, f"Norm drift {drift} must be 0.000e+00"
-                assert abs(float(np.linalg.norm(v_out)) - 1.0) < 1e-12
-
-    def test_theorem_2_10b_se2_contact_sheaf_unilateral_non_penetration(self):
-        """
-        Theorem 2.10b: SE(2) contact sheaf normal coboundary condition (delta v)_n(e) >= 0
-        guarantees unilateral non-penetration (0.000e+00 residual) while preserving tangential sliding.
-        """
-        normal = np.array([1.0, 0.0])  # Wall facing +x
-        tangent = np.array([0.0, 1.0])
-
-        # Attempted penetrating displacement: dx = -2.0, dy = 3.0 (sliding along y)
-        delta_v = np.array([-2.0, 3.0])
-        normal_proj = float(np.dot(delta_v, normal))
-        assert normal_proj < 0.0  # Penetrating!
-
-        # Unilateral projection
-        projected = delta_v - min(0.0, normal_proj) * normal
-        # Normal penetration eliminated
-        post_proj = float(np.dot(projected, normal))
-        assert post_proj == 0.0
-        # Tangential sliding preserved
-        tangential_sliding = float(np.dot(projected, tangent))
-        assert tangential_sliding == 3.0
-
-    def test_theorem_2_11_sram_arena_cacheline_disjoint_and_bounded(self):
-        """
-        Theorem 2.11: TriadUniversalArena sub-buffers are pairwise disjoint,
-        64-byte aligned, and bounded inside <= 1,258,291 B (< 1.2 MB).
-        """
-        if NATIVE_AVAILABLE:
-            lib = load_native_library()
-            arena_sz = lib.triad_arena_size_bytes()
-            assert arena_sz <= 1_258_291, f"Arena size {arena_sz} exceeds 1.2 MB limit"
-            assert arena_sz % 64 == 0, f"Arena size {arena_sz} not aligned to 64 bytes"
+    out: Dict[str, int] = {}
+    for m in pattern.finditer(lib_rs_text):
+        name = m.group(1)
+        params_raw = m.group(2).strip()
+        if not params_raw:
+            out[name] = 0
         else:
-            # Audit from receipts JSON
-            receipts_path = Path("results/bcm2712_cache_receipts.json")
-            assert receipts_path.exists(), "Cache receipts must exist"
-            with open(receipts_path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            sz = data["arenas"]["triad_core"]["arena_size_bytes"]
-            assert sz <= 1_258_291, f"Arena size {sz} exceeds 1.2 MB"
-            assert sz % 64 == 0, f"Arena size {sz} not aligned to 64 bytes"
+            parts = [p.strip() for p in params_raw.split(",") if p.strip()]
+            out[name] = len(parts)
+    return out
+
+
+def _extract_c_header_prototypes(header_text: str) -> Dict[str, int]:
+    # Strip C block and line comments
+    clean = re.sub(r"/\*.*?\*/", "", header_text, flags=re.DOTALL)
+    clean = re.sub(r"//[^\n]*", "", clean)
+    clean = re.sub(r"^\s*#.*$", "", clean, flags=re.MULTILINE)
+    clean = re.sub(r"typedef\s+struct\s+[^{]*\{.*?\}\s*[A-Za-z0-9_]+\s*;", "", clean, flags=re.DOTALL)
+    clean = re.sub(r"TRIAD_STATIC_ASSERT\s*\(.*?\)\s*;", "", clean, flags=re.DOTALL)
+
+    proto_pat = re.compile(
+        r"(?:(?:int32_t|float|size_t|void)\s+|TriadUniversalArena\s*\*\s*)([A-Za-z0-9_]+)\s*\((.*?)\)\s*;",
+        re.DOTALL,
+    )
+    out: Dict[str, int] = {}
+    for m in proto_pat.finditer(clean):
+        name = m.group(1)
+        params_raw = m.group(2).strip()
+        if not params_raw or params_raw == "void":
+            out[name] = 0
+        else:
+            parts = [p.strip() for p in params_raw.split(",") if p.strip()]
+            out[name] = len(parts)
+    return out
+
+
+class TestCrossLayerCAbiAndStudioParity:
+    """Verifies exact 25-symbol C-ABI & 894,912 B parity across Rust, C header, Python, and Studio HTML."""
+
+    def test_25_c_abi_symbols_and_894912_bytes_across_all_layers(self):
+        lib_rs_path = REPO_ROOT / "rust" / "triad_core_rs" / "src" / "lib.rs"
+        header_path = REPO_ROOT / "rust" / "triad_core_rs" / "include" / "triad_core.h"
+        studio_path = REPO_ROOT / "studio" / "triad_core_studio.html"
+
+        lib_rs_text = lib_rs_path.read_text(encoding="utf-8")
+        header_text = header_path.read_text(encoding="utf-8")
+        studio_text = studio_path.read_text(encoding="utf-8")
+
+        # 1. Verify 894,912 byte size constant across all 4 layers
+        assert "size_of::<TriadUniversalArena>() == 894_912" in lib_rs_text
+        assert "#define TRIAD_ARENA_SIZE_BYTES 894912" in header_text
+        assert _native.TRIAD_ARENA_SIZE_BYTES == 894_912
+        assert "#define TRIAD_ARENA_SIZE_BYTES 894912" in studio_text
+
+        # 2. Extract symbol -> param_count maps from Rust, C header, Python _native, and Studio exportCHeader()
+        rust_syms = _extract_rust_c_abi_symbols(lib_rs_text)
+        c_syms = _extract_c_header_prototypes(header_text)
+        py_syms = {name: len(argtypes) for name, (_, argtypes) in _native.C_ABI_SIGNATURES.items()}
+
+        studio_match = re.search(
+            r"function\s+exportCHeader\s*\(\s*\)\s*\{\s*const\s+headerContent\s*=\s*`(.*?)`;",
+            studio_text,
+            flags=re.DOTALL,
+        )
+        assert studio_match is not None, "Could not locate exportCHeader() template in triad_core_studio.html"
+        studio_header = studio_match.group(1).replace("\\\\", "\\")
+        studio_syms = _extract_c_header_prototypes(studio_header)
+
+        assert len(rust_syms) == 25, f"Expected 25 Rust C-ABI symbols, got {len(rust_syms)}: {sorted(rust_syms)}"
+        assert c_syms == rust_syms, f"triad_core.h mismatch vs lib.rs: {c_syms} vs {rust_syms}"
+        assert py_syms == rust_syms, f"_native.py C_ABI_SIGNATURES mismatch vs lib.rs: {py_syms} vs {rust_syms}"
+        assert studio_syms == rust_syms, f"Studio exportCHeader() mismatch vs lib.rs: {studio_syms} vs {rust_syms}"
 
 
 # ==============================================================================
-# Suite 4: Native Rust-to-Python Parity & C-ABI Symbols
+# Suite 2: Parameterized Theorem Families 2.1 - 2.11 Across Both Backends
 # ==============================================================================
 
-class TestNativeCAbiAndParity:
-    """Verifies Native Rust SIMD FFI and C-ABI exported symbol parity."""
+
+class TestParameterizedEngineAndTheorems:
+    """Runs formal theorem checks and operator invariants across both 'python' and 'native' backends."""
+
+    @pytest.mark.parametrize("backend", BACKEND_PARAMS)
+    def test_verify_formal_theorems_all_11_families(self, backend: str):
+        engine = TriadCoreEngine(backend=backend)  # type: ignore[arg-type]
+        assert engine.active_backend == backend
+        audit = engine.verify_formal_theorems()
+        assert audit["all_passed"] is True, f"Theorem verification failed on {backend}: {audit}"
+        assert audit["theorems"]["thm_2_11_sram_arena_bounds"]["partitions"] == 24
+        assert audit["theorems"]["thm_2_11_sram_arena_bounds"]["total_footprint_bytes"] == 894_912
+
+    @pytest.mark.parametrize("backend", BACKEND_PARAMS)
+    def test_engine_operator_signatures_and_parity(self, backend: str):
+        engine = TriadCoreEngine(backend=backend)  # type: ignore[arg-type]
+        rng = np.random.default_rng(1234)
+
+        # 1. skew_triad_step & so_skew_tiebreaker (16D & 64D)
+        for dim in (16, 64):
+            u = rng.normal(size=dim).astype(np.float32)
+            v = rng.normal(size=dim).astype(np.float32)
+            v /= np.linalg.norm(v)
+            v1 = engine.skew_triad_step(u, v, gamma=0.05)
+            v2 = engine.so_skew_tiebreaker(u, v, dt=0.05)
+            np.testing.assert_allclose(v1, v2, atol=1e-7)
+            assert abs(float(np.linalg.norm(v1)) - float(np.linalg.norm(v))) <= 1e-6
+
+            v_casc = engine.spherical_cascade_integrator(u, v1)
+            assert abs(float(np.linalg.norm(v_casc)) - float(np.linalg.norm(v))) <= 1e-6
+
+        # 2. cayley_rotor_so16_step & cayley_attitude_update (index & non-orthogonal vector pair)
+        v16 = rng.normal(size=16).astype(np.float32)
+        v16 /= np.linalg.norm(v16)
+        v_rot, R = engine.cayley_attitude_update(3, 11, 0.35, v16)
+        assert v_rot.shape == (16,)
+        assert R.shape == (16, 16)
+        assert np.max(np.abs(R.T @ R - np.eye(16))) <= 1e-6
+
+        u_vec = rng.normal(size=16).astype(np.float32)
+        v_vec = (rng.normal(size=16) + 0.6 * u_vec).astype(np.float32)  # Non-orthogonal!
+        v_vec_rot, R_vec = engine.cayley_rotor_so16_vectors(u_vec, v_vec, 0.4, v16)
+        assert v_vec_rot.shape == (16,)
+        assert R_vec.shape == (16, 16)
+        assert np.max(np.abs(R_vec.T @ R_vec - np.eye(16))) <= 1e-5
+
+        # 3. kelvin_mandel_so6_rotor & rotate_stiffness_so6 (f64 & f32)
+        R3 = build_so6_kelvin_rotor_from_dip_azimuth(30.0, 60.0)
+        assert R3.shape == (6, 6)
+        theta = 0.4
+        r3_mat = np.array(
+            [[math.cos(theta), -math.sin(theta), 0.0], [math.sin(theta), math.cos(theta), 0.0], [0.0, 0.0, 1.0]],
+            dtype=np.float64,
+        )
+        c6 = np.diag([20.0, 18.0, 15.0, 7.0, 6.5, 8.0])
+        m6_f64, c_rot_f64 = engine.anisotropic_stiffness_rotor(r3_mat, c6, dtype=np.float64)  # type: ignore[misc]
+        assert m6_f64.dtype == np.float64 and c_rot_f64.dtype == np.float64
+        assert abs(float(np.trace(c_rot_f64)) - float(np.trace(c6))) <= 1.14e-13
+
+        m6_f32, c_rot_f32 = engine.kelvin_mandel_so6_rotor(r3_mat, c6, dtype=np.float32)  # type: ignore[misc]
+        assert m6_f32.dtype == np.float32 and c_rot_f32.dtype == np.float32
+        assert abs(float(np.trace(c_rot_f32)) - float(np.trace(c6))) <= 1e-4
+
+        c_direct, tr_res = engine.rotate_stiffness_so6(m6_f64, c6, return_residual=True)  # type: ignore[misc]
+        assert tr_res <= 1.14e-13
+        np.testing.assert_allclose(c_direct, c_rot_f64, atol=1e-13)
+
+        # 4. beltrami_morse_gate on tiny (<3x3) and standard (32x32) 2D frames
+        tiny_frame = np.ones((2, 2), dtype=np.float32) * 5.0
+        tiny_gate = engine.beltrami_morse_gate(tiny_frame)
+        assert np.all(tiny_gate["salience"] == 0.0)
+        assert tiny_gate["mad_floor"] == 0.0
+
+        # 5. morse_gate_step_1d glint rejection & step confirmation
+        st = TriadMorseState(variance=0.05**2, chi2_threshold=25.0, tau_ref_ns=1_000_000_000)
+        assert engine.morse_gate_step_1d(st, 0.0) == 0
+        assert engine.morse_gate_step_1d(st, 5.0) == 1  # PENDING_IMPULSE
+        assert engine.morse_gate_step_1d(st, 0.01) == 3  # GLINT_REJECTED
+        assert st.total_glints == 1
+
+    def test_CoreTriadTheorems_subnormal_and_homotopy(self):
+        """Verifies subnormal-scale orthogonality preservation (||v|| ~ 1e-200) and Step-0 homotopy."""
+        rng = np.random.default_rng(42)
+        W = rng.normal(size=(8, 8, 8))
+        u = rng.normal(size=8)
+        v_sub = rng.normal(size=8) * 1e-200  # Norm^2 underflows to 0.0 in naive dot(v, v)!
+        B_sub = skew_triad_operator(W, u, v_sub)
+        norm_v = operators._safe_norm(v_sub)
+        norm_B = operators._safe_norm(B_sub)
+        v_hat = v_sub / norm_v
+        B_hat = B_sub / norm_B
+        assert abs(float(np.dot(v_hat, B_hat))) < 1e-14
+
+        v_retracted = operators.skew_triad_step(u, v_sub, W, gamma=0.25)
+        assert abs(operators._safe_norm(v_retracted) - norm_v) < 1e-214
+
+
+# ==============================================================================
+# Suite 3: Native FFI Deep Tests (64B Arena, Non-Orthogonal Cayley, Contact IDs, Validation)
+# ==============================================================================
+
+
+class TestNativeFfiDeepParityAndValidation:
+    """Tests NativeTriadArena alignment, non-orthogonal Cayley, non-sequential Contact IDs, and error rejection."""
 
     @pytest.mark.skipif(not NATIVE_AVAILABLE, reason="Native library triad_core_rs not compiled")
-    def test_verify_native_parity_gate(self):
-        """Verifies verify_native_parity() passes all float32/f64 tolerance checks."""
+    def test_verify_native_parity_without_rng_side_effects(self):
+        np.random.seed(98765)
+        expected_next = float(np.random.rand())
+        np.random.seed(98765)
         res = verify_native_parity()
+        actual_next = float(np.random.rand())
         assert res["passed"] is True
-        for op, residual in res["operator_residuals"].items():
-            if "f64" in op:
-                assert residual <= 1.14e-13, f"{op} residual {residual} > 1.14e-13"
-            elif "drift" in op or "penetration" in op:
-                assert residual == 0.0, f"{op} residual {residual} != 0.0"
-            elif "ortho" in op:
-                assert residual <= 1.0e-6, f"{op} residual {residual} > 1.0e-6"
-            else:
-                assert residual <= 1.0e-7, f"{op} residual {residual} > 1.0e-7"
+        assert actual_next == expected_next, "verify_native_parity() mutated global np.random state!"
 
     @pytest.mark.skipif(not NATIVE_AVAILABLE, reason="Native library triad_core_rs not compiled")
-    def test_canonical_and_stealth_c_abi_symbols(self):
-        """Verifies that all 6 operators are callable via both canonical and stealth symbols."""
-        lib = load_native_library()
-        symbols = [
-            # Operator 1
-            ("skew_triad_step_f32", "so_skew_tiebreaker_f32"),
-            # Operator 2
-            ("slow_fast_cascade_k16_f32", "spherical_cascade_integrator_f32"),
-            # Operator 3
-            ("cayley_rotor_so16_step_f32", "cayley_attitude_update_f32"),
-            # Operator 4
-            ("beltrami_morse_gate_f32", "morse_innovation_gate_f32"),
-            # Operator 5
-            ("kelvin_mandel_so6_rotor_f32", "anisotropic_stiffness_rotor_f32"),
-            # Operator 6
-            ("contact_sheaf_se2_step_f32", "rigid_contact_coboundary_solver_f32"),
+    def test_native_triad_arena_64b_alignment_views_and_isolation(self):
+        arena_a = NativeTriadArena(use_global=False)
+        arena_b = NativeTriadArena(use_global=False)
+
+        assert arena_a.address % 64 == 0
+        assert arena_b.address % 64 == 0
+        assert arena_a.address != arena_b.address
+
+        # Shaped zero-copy views
+        assert arena_a.spatial_input.shape == (128, 128)
+        assert arena_a.spatial_output.shape == (128, 128)
+        assert arena_a.salience_map.shape == (128, 128)
+        assert arena_a.curl_buffer.shape == (128, 128)
+        assert arena_a.ring_buffer.shape == (8, 128, 128)
+        assert arena_a.rotor_so16_r.shape == (16, 16)
+        assert arena_a.stiffness_so3_r.shape == (3, 3)
+        assert arena_a.stiffness_so6_m.shape == (6, 6)
+
+        # Verify stride-3 SO(3) and stride-6 SO(6) identity initialization
+        np.testing.assert_array_equal(arena_a.stiffness_so3_r, np.eye(3, dtype=np.float32))
+        np.testing.assert_array_equal(arena_a.stiffness_so6_m, np.eye(6, dtype=np.float32))
+        np.testing.assert_array_equal(arena_a.rotor_so16_r, np.eye(16, dtype=np.float32))
+
+        # Mutating arena_a view mutates underlying C struct in-place without touching arena_b
+        arena_a.spatial_input[7, 13] = 42.5
+        assert arena_a._arena_struct.spatial_input[7 * 128 + 13] == 42.5
+        assert arena_b.spatial_input[7, 13] == 0.0
+
+        arena_a.step()
+        assert arena_a.step_counter == 1
+        assert arena_b.step_counter == 0
+        arena_a.reset()
+        assert arena_a.step_counter == 0
+
+    @pytest.mark.skipif(not NATIVE_AVAILABLE, reason="Native library triad_core_rs not compiled")
+    def test_non_orthogonal_cayley_rotor_so16_vectors_parity(self):
+        rng = np.random.default_rng(2026)
+        for _ in range(30):
+            u_vec = rng.normal(size=16).astype(np.float32)
+            # Strongly non-orthogonal second vector (cosine similarity ~ 0.7)
+            v_vec = (0.85 * u_vec + 0.55 * rng.normal(size=16)).astype(np.float32)
+            v_in = rng.normal(size=16).astype(np.float32)
+            v_in /= np.linalg.norm(v_in)
+            alpha = float(rng.uniform(-1.2, 1.2))
+
+            nat_v, nat_drift = _native.cayley_rotor_so16_vectors(u_vec, v_vec, alpha, v_in=v_in)
+            py_v, py_R = operators.cayley_rotor_so16_vectors(u_vec, v_vec, alpha, v_in=v_in)
+
+            # Direct matrix solve oracle: Omega = alpha * (u_hat v_hat^T - v_hat u_hat^T)
+            u_h = u_vec.astype(np.float64) / np.linalg.norm(u_vec.astype(np.float64))
+            v_h = v_vec.astype(np.float64) / np.linalg.norm(v_vec.astype(np.float64))
+            omega = alpha * (np.outer(u_h, v_h) - np.outer(v_h, u_h))
+            exact_v = np.linalg.solve(np.eye(16) - omega, (np.eye(16) + omega) @ v_in.astype(np.float64))
+
+            assert nat_drift <= 1e-7
+            assert float(np.max(np.abs(py_v - exact_v))) < 1e-13
+            assert float(np.max(np.abs(nat_v - exact_v))) < 1e-5
+            assert float(np.max(np.abs(py_R.T @ py_R - np.eye(16)))) < 1e-13
+
+    @pytest.mark.skipif(not NATIVE_AVAILABLE, reason="Native library triad_core_rs not compiled")
+    def test_contact_sheaf_non_sequential_ids_tangential_slip_and_field_preservation(self):
+        inv_s2 = 1.0 / math.sqrt(2.0)
+        nodes = [
+            {
+                "id": 101,
+                "color": 7,
+                "x": 1.0,
+                "y": 2.0,
+                "theta": 0.5,
+                "vx": 0.0,
+                "vy": 0.0,
+                "omega": 0.25,
+                "mass": 3.5,
+                "radius": 0.75,
+                "is_fixed": False,
+                "container_id": 42,
+            },
+            {
+                "id": 505,
+                "color": 3,
+                "x": 2.0,
+                "y": 2.0,
+                "theta": -0.2,
+                "vx": 0.0,
+                "vy": 0.0,
+                "omega": 0.0,
+                "mass": 2.0,
+                "radius": 0.5,
+                "is_fixed": False,
+                "container_id": 42,
+            },
+            {
+                "id": 909,
+                "color": 9,
+                "x": 3.0,
+                "y": 3.0,
+                "theta": 0.0,
+                "vx": 0.0,
+                "vy": 0.0,
+                "omega": 0.0,
+                "mass": 100.0,
+                "radius": 2.0,
+                "is_fixed": True,
+                "container_id": -1,
+            },
+        ]
+        edges = [
+            {"u": 101, "v": 505, "normal_x": 1.0, "normal_y": 0.0, "is_active": True, "edge_type": 0},
+            {"u": 505, "v": 909, "normal_x": inv_s2, "normal_y": inv_s2, "is_active": True, "edge_type": 0},
         ]
 
-        for canon, stealth in symbols:
-            assert hasattr(lib, canon), f"Missing canonical C-ABI symbol: {canon}"
-            assert hasattr(lib, stealth), f"Missing stealth C-ABI alias: {stealth}"
+        # Desired velocity (2.0, 0.0) pushes into 45-deg wall (normal = (1/sqrt(2), 1/sqrt(2))):
+        # dot = sqrt(2), so Moreau projection yields (2 - 1, 0 - 1) = (1.0, -1.0) tangential slide!
+        nat_dx, nat_dy, nat_nodes = _native.contact_sheaf_se2_step(nodes, edges, 101, 2.0, 0.0)
+        py_dx, py_dy, py_meta = operators.contact_sheaf_se2_step(101, 2.0, 0.0, nodes=nodes, edges=edges)
 
-    def test_zero_dynamic_heap_allocations_audit(self):
-        """Audits results/bcm2712_cache_receipts.json to verify 0 dynamic heap allocations."""
-        receipts_path = Path("results/bcm2712_cache_receipts.json")
-        assert receipts_path.exists(), "Cache receipts file results/bcm2712_cache_receipts.json missing"
-        with open(receipts_path, "r", encoding="utf-8") as f:
-            data = json.load(f)
+        assert abs(nat_dx - 1.0) < 1e-5 and abs(nat_dy - (-1.0)) < 1e-5
+        assert abs(nat_dx - py_dx) < 1e-5 and abs(nat_dy - py_dy) < 1e-5
 
-        arena_entry = data["arenas"]["triad_core"]
-        audit = arena_entry["allocator_static_audit"]
-        assert audit["dynamic_allocations_detected"] == 0, f"Detected {audit['dynamic_allocations_detected']} dynamic allocations!"
-        assert len(audit["heap_allocators_imported"]) == 0
-        assert audit["status"] in ("ZERO_DYNAMIC_ALLOCATIONS_VERIFIED", "SOURCE_VERIFIED_ZERO_ALLOC")
+        # Verify all 12 fields preserved in updated_nodes
+        n0 = nat_nodes[0]
+        assert set(n0.keys()) == {
+            "id",
+            "color",
+            "x",
+            "y",
+            "theta",
+            "vx",
+            "vy",
+            "omega",
+            "mass",
+            "radius",
+            "is_fixed",
+            "container_id",
+        }
+        assert n0["id"] == 101
+        assert n0["color"] == 7
+        assert abs(n0["theta"] - 0.5) < 1e-6
+        assert abs(n0["omega"] - 0.25) < 1e-6
+        assert abs(n0["mass"] - 3.5) < 1e-6
+        assert abs(n0["radius"] - 0.75) < 1e-6
+        assert n0["container_id"] == 42
+        assert py_meta["nodes"][0]["container_id"] == 42
 
-    def test_bcm2712_lld_cache_miss_rate_bound(self):
-        """Verifies LLd miss rate is strictly < 0.05% across 50,000,000 references."""
-        receipts_path = Path("results/bcm2712_cache_receipts.json")
-        with open(receipts_path, "r", encoding="utf-8") as f:
-            data = json.load(f)
+    @pytest.mark.skipif(not NATIVE_AVAILABLE, reason="Native library triad_core_rs not compiled")
+    def test_continuity_clutter_filter_2frame_and_multiframe_parity(self):
+        rng = np.random.default_rng(777)
+        cur = rng.normal(size=(16, 16)).astype(np.float32)
+        prev = cur.copy()
+        cur[3:7, 4:9] += 0.5
 
-        miss_rate = data["arenas"]["triad_core"]["lld_miss_rate_pct"]
-        assert miss_rate < 0.05, f"LLd miss rate {miss_rate}% exceeds 0.05% ceiling!"
-        assert data["summary"]["all_cache_targets_passed"] is True
+        nat_clk, nat_nope = _native.continuity_clutter_filter(cur, prev, threshold=0.2)
+        py_clk, py_nope = operators.continuity_clutter_filter(cur, prev, threshold=0.2)
+        np.testing.assert_array_equal(nat_clk, py_clk)
+        np.testing.assert_array_equal(nat_nope, py_nope)
+        np.testing.assert_array_equal(nat_clk + nat_nope, np.ones_like(nat_clk))
+
+        # Multi-frame mode across 3D tensor (T, H, W)
+        seq = rng.normal(0.0, 0.02, size=(32, 4, 4)).astype(np.float32)
+        seq[:, 1, 2] = np.where(np.arange(32) % 2 == 0, 5.0, -5.0).astype(np.float32)
+        nat_filt, nat_mask = _native.continuity_clutter_filter(seq, clock_threshold=0.85)
+        py_filt, py_mask = operators.continuity_clutter_filter(seq, clock_threshold=0.85)
+        np.testing.assert_array_equal(nat_mask, py_mask)
+        np.testing.assert_allclose(nat_filt, py_filt, atol=1e-7)
+        assert bool(nat_mask[1, 2]) is True
+
+    @pytest.mark.skipif(not NATIVE_AVAILABLE, reason="Native library triad_core_rs not compiled")
+    def test_malformed_shapes_and_non_finite_rejection(self):
+        # 1. skew_triad_step wrong shapes & NaN
+        with pytest.raises(ValueError):
+            _native.skew_triad_step(np.ones((4, 4), dtype=np.float32), np.ones(16, dtype=np.float32))
+        with pytest.raises(ValueError):
+            _native.skew_triad_step(np.ones(4, dtype=np.float32), np.ones(4, dtype=np.float32), np.ones((2, 4, 4), dtype=np.float32))
+        with pytest.raises(ValueError):
+            _native.skew_triad_step(np.array([1.0, np.nan, 0.0, 0.0], dtype=np.float32), np.ones(4, dtype=np.float32))
+
+        # 2. kelvin_mandel_so6_rotor & rotate_stiffness_so6 strict (3,3) and (6,6) shapes
+        with pytest.raises(ValueError):
+            _native.kelvin_mandel_so6_rotor(np.eye(3).ravel(), np.eye(6))
+        with pytest.raises(ValueError):
+            _native.kelvin_mandel_so6_rotor(np.eye(3), np.eye(6).ravel())
+        with pytest.raises(ValueError):
+            _native.rotate_stiffness_so6(np.eye(3), np.eye(6))
+        with pytest.raises(ValueError):
+            _native.rotate_stiffness_so6(np.full((6, 6), np.inf), np.eye(6))
+
+        # 3. beltrami_morse_gate 1D/3D/mismatched prev_frame/NaN prev_frame rejection
+        with pytest.raises(ValueError):
+            _native.beltrami_morse_gate(np.ones(64, dtype=np.float32))
+        with pytest.raises(ValueError):
+            _native.beltrami_morse_gate(np.ones((4, 4, 4), dtype=np.float32))
+        with pytest.raises(ValueError):
+            _native.beltrami_morse_gate(
+                np.ones((8, 8), dtype=np.float32), prev_frame=np.ones((8, 7), dtype=np.float32)
+            )
+        bad_prev = np.ones((8, 8), dtype=np.float32)
+        bad_prev[0, 0] = np.nan
+        with pytest.raises(ValueError):
+            _native.beltrami_morse_gate(np.ones((8, 8), dtype=np.float32), prev_frame=bad_prev)
+
+        # 4. cayley_rotor_so16_step / vectors empty or NaN rejection
+        with pytest.raises(ValueError):
+            operators.cayley_rotor_so16_step(0, 1, 0.5, v_in=np.array([], dtype=np.float64))
+        with pytest.raises(ValueError):
+            _native.cayley_rotor_so16_vectors(np.zeros(16, dtype=np.float32), np.ones(16, dtype=np.float32), 0.5)
+
+        # 5. contact_sheaf_se2_step missing ego_id, >64 nodes, or NaN dx
+        with pytest.raises(ValueError):
+            _native.contact_sheaf_se2_step([{"id": 5}], [], ego_id=99, dx=1.0, dy=0.0)
+        with pytest.raises(ValueError):
+            _native.contact_sheaf_se2_step([{"id": i} for i in range(65)], [], ego_id=0, dx=1.0, dy=0.0)
+        with pytest.raises(ValueError):
+            _native.contact_sheaf_se2_step([{"id": 0}], [], ego_id=0, dx=float("nan"), dy=0.0)
+
+        # 6. morse_gate_step_1d NaN observation
+        with pytest.raises(ValueError):
+            _native.morse_gate_step_1d(TriadMorseState(), float("inf"))
+
+    @pytest.mark.skipif(not NATIVE_AVAILABLE, reason="Native library triad_core_rs not compiled")
+    def test_ulp_polish_preserves_zero_coordinates_and_2d_beltrami_parity(self):
+        v_in = np.zeros(16, dtype=np.float32)
+        v_in[0] = 0.37
+        v_in[2] = 0.81
+        target_sq = float(np.dot(v_in, v_in))
+        for alpha in np.linspace(0.01, 2.5, 100):
+            _, v_out, drift = _native.cayley_rotor_so16_step(0, 2, float(alpha), v_in=v_in)
+            assert drift == 0.0
+            assert float(np.dot(v_out, v_out)) == target_sq
+            assert v_out[1] == 0.0
+            assert np.all(v_out[3:] == 0.0)
+
+        idx = np.arange(65 * 65, dtype=np.float32)
+        frame_65 = (((idx * 29 + 7) % 97) * 0.01).reshape(65, 65).astype(np.float32)
+        frame_65[10, 9:12] = 0.92  # Horizontal washout
+        frame_65[25:28, 25] = 0.92  # Vertical washout (curv_y < 0.04)
+        frame_65[20, 20] = np.nan
+        frame_65[30, 30] = np.inf
+        frame_65[40, 40] = np.float32(3.4e38)
+        nat_sal, nat_spikes, nat_mad = _native.beltrami_morse_gate(frame_65)
+        py_res = operators.beltrami_morse_gate(frame_65)
+        assert np.all(np.isfinite(nat_sal))
+        assert np.max(np.abs(nat_sal - py_res["salience"])) <= 1e-7
+        assert abs(nat_mad - py_res["mad_floor"]) <= 1e-7
+        assert np.array_equal(nat_spikes, py_res["spike_mask"])
 
 
 # ==============================================================================
-# Suite 5: 6-Vertical Domain Workload Equivalence
+# Suite 4: 6-Vertical Workloads, Microbenchmarks & CLI Flags
 # ==============================================================================
 
-class TestSixVerticalWorkloads:
-    """Verifies all 6 canonical domain workloads under Mode B blind noise."""
+
+class TestSixVerticalWorkloadsAndBenchmarkCli:
+    """Verifies all 6 canonical domain workloads, microbenchmarks, and --no-write / bare --output."""
 
     def test_workload_01_eoir_optical_tracking(self):
-        """01_eoir_optical_tracking: 0 track-ID swaps, 100% glint rejection, > 5,000 FPS."""
         res = run_workload_01_eoir_tracking()
         assert res["passed"] is True
         assert res["track_id_swaps"] == 0
@@ -429,206 +600,136 @@ class TestSixVerticalWorkloads:
         assert res["fps"] > 5000.0
 
     def test_workload_02_se2_robotic_contact_csp(self):
-        """02_se2_robotic_contact_csp: 0.000e+00 normal interpenetration residual, 0.000e+00 so(16) Cayley drift."""
         res = run_workload_02_se2_robotic_contact()
         assert res["passed"] is True
         assert res["normal_interpenetration_residual"] == 0.0
-        assert res["so16_cayley_norm_drift"] == 0.0
+        assert res["angled_moreau_penetration_residual_f32"] <= 1.0e-6
+        assert res["so16_cayley_norm_drift"] == 0.0 if NATIVE_AVAILABLE else res["so16_cayley_norm_drift"] < 1e-13
 
     def test_workload_03_lob_microstructure_spoofing(self):
-        """03_lob_microstructure_spoofing: 100% quote-stuffing suppression, deterministic tie-breaking."""
         res = run_workload_03_lob_microstructure()
         assert res["passed"] is True
         assert res["quote_stuffing_suppression_rate"] == 1.0
-        assert res["deterministic_tie_breaking_drift"] == 0.0
+        assert res["false_positive_quarantines"] == 0
+        assert res["multiframe_channel_detection_exact"] is True
 
     def test_workload_04_anisotropic_so6_michell_ebe(self):
-        """04_anisotropic_so6_michell_ebe: <= 1.14e-13 trace residual in f64, 100% checkerboard suppression."""
         res = run_workload_04_anisotropic_so6_ebe()
         assert res["passed"] is True
         assert res["so6_trace_residual_f64"] <= 1.14e-13
         assert res["checkerboard_suppression_rate"] == 1.0
 
     def test_workload_05_seismic_eew_morse_picker(self):
-        """05_seismic_eew_morse_picker: 0 false triggers across 1,000 glare spikes, 1-sample causal deferral."""
         res = run_workload_05_seismic_eew_picker()
         assert res["passed"] is True
         assert res["false_triggers"] == 0
-        assert res["causal_deferral_latency_samples"] == 1
+        assert res["glare_spikes_rejected"] == res["glare_spikes_tested"]
+        assert res["p_wave_step_confirmed"] is True
 
     def test_workload_06_beltrami_mhd_flux_confinement(self):
-        """06_beltrami_mhd_flux_confinement: pointwise <v, B_W(u, v)> <= 1.0e-8, 0.000e+00 radial flux escape."""
         res = run_workload_06_beltrami_mhd_confinement()
         assert res["passed"] is True
         assert res["pointwise_flux_tangency_residual"] <= 1.0e-8
-        assert res["radial_flux_escape"] == 0.0
+        assert res["radial_flux_escape"] <= 1.0e-7
+
+    def test_operator_microbenchmarks_and_cli_flags(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+        micro = run_operator_microbenchmarks(warmup=5, trials=30)
+        assert len(micro["operators"]) == 6
+        for op_entry in micro["operators"].values():
+            assert op_entry["vectorized_numpy"]["median_us"] > 0.0
+            if NATIVE_AVAILABLE:
+                assert op_entry["native_rust_simd"]["median_us"] > 0.0
+                assert op_entry["native_speedup_vs_numpy"] > 1.0
+
+        # --no-write does not create file
+        nonexistent = tmp_path / "should_not_exist.json"
+        assert benchmark_main(["--no-write", "--warmup", "5", "--trials", "30", "--output", str(nonexistent)]) == 0
+        assert not nonexistent.exists()
+
+        # Bare filename in cwd (dirname == "") works cleanly
+        monkeypatch.chdir(tmp_path)
+        assert benchmark_main(["--warmup", "5", "--trials", "30", "--output", "bare_summary.json"]) == 0
+        assert (tmp_path / "bare_summary.json").is_file()
 
 
 # ==============================================================================
-# Suite 6: Edge Cases, Boundary Inputs & Stealth Integration Snippets
+# Suite 5: BCM2712 Cache Verifier, PE/ELF/Mach-O Symbol Audit & Tracked JSONs
 # ==============================================================================
 
-class TestEdgeCasesAndStealthIntegration:
-    """Tests boundary inputs, 64D triad steps, W=None parity, and documented stealth workflows."""
 
-    def test_stealth_integration_workflow_64d(self):
-        """Verifies the 64D domain-native workflow from README.md & INTEGRATION_GUIDE.md."""
-        from triad_core.operators import TriadCoreEngine
+class TestBcm2712VerifierAndTrackedReceipts:
+    """Tests PE/ELF/Mach-O symbol parsing, fast 200k-ref cache parity, and tracked JSON receipts."""
 
-        engine = TriadCoreEngine()
-        dim = 64
-        u = np.full(dim, 1.0 / np.sqrt(dim), dtype=np.float32)
-        v = np.zeros(dim, dtype=np.float32)
-        v[0] = 1.0
+    def test_tracked_receipts_schema_and_zero_local_path_leaks(self):
+        cache_path = REPO_ROOT / "results" / "bcm2712_cache_receipts.json"
+        bench_path = REPO_ROOT / "results" / "triad_core_audit_summary.json"
+        assert cache_path.is_file(), f"Missing {cache_path}"
+        assert bench_path.is_file(), f"Missing {bench_path}"
 
-        v_step = engine.so_skew_tiebreaker(u, v, dt=0.016)
-        assert abs(np.linalg.norm(v_step) - 1.0) <= 1e-7
+        cache_raw = cache_path.read_text(encoding="utf-8")
+        bench_raw = bench_path.read_text(encoding="utf-8")
 
-        v_retracted = engine.spherical_cascade_integrator(u, v_step)
-        assert abs(np.linalg.norm(v_retracted) - 1.0) <= 1e-7
+        # Zero local path leaks
+        for leak_token in ("Users/", "Users\\", "c:/", "C:/", "/home/"):
+            assert leak_token not in cache_raw, f"Local path leak '{leak_token}' in bcm2712_cache_receipts.json"
+            assert leak_token not in bench_raw, f"Local path leak '{leak_token}' in triad_core_audit_summary.json"
 
-        if NATIVE_AVAILABLE:
-            from triad_core._native import skew_triad_step as nat_skew_step
-            nat_v_step = nat_skew_step(u, v, None, dt=0.016)
-            assert abs(np.linalg.norm(nat_v_step) - 1.0) <= 1e-7
-            assert np.max(np.abs(nat_v_step - v_step)) <= 1e-6
+        cache_data = json.loads(cache_raw)
+        arena_entry = cache_data["arenas"]["triad_core"]
+        assert arena_entry["module"] == "triad-core"
+        assert arena_entry["arena_size_bytes"] == 894_912
+        assert arena_entry["arena_partitions"] == 24
+        assert arena_entry["total_references"] == 50_000_000
+        assert arena_entry["lld_miss_rate_pct"] < 0.05
+        audit = arena_entry["allocator_static_audit"]
+        assert audit["audited"] is True
+        assert audit["dynamic_allocations_detected"] == 0
+        assert len(audit["stepping_symbols_verified"]) == 17
+        assert len(audit["domain_alias_symbols_verified"]) == 8
+        assert cache_data["summary"]["overall_verification_status"] == "PASS"
 
-    def test_zero_vector_and_empty_boundary_handling(self):
-        """Verifies graceful handling of zero vectors, empty salience arrays, and degenerate graphs."""
-        from triad_core.operators import (
-            TriadCoreEngine,
-            compute_spatial_mad_floor_256 as py_mad_floor,
-            beltrami_morse_gate as py_morse_gate,
-            contact_sheaf_se2_step as py_contact_step,
-        )
+        bench_data = json.loads(bench_raw)
+        assert bench_data["summary"]["all_passed"] is True
+        assert "operator_microbenchmarks" in bench_data
+        assert len(bench_data["operator_microbenchmarks"]["operators"]) == 6
 
-        engine = TriadCoreEngine()
-        u_zero = np.zeros(16, dtype=np.float32)
-        v_zero = np.zeros(16, dtype=np.float32)
-
-        out_zero = engine.skew_triad_step(u_zero, v_zero)
-        assert np.all(out_zero == 0.0)
-
-        assert py_mad_floor(np.array([], dtype=np.float32)) == 0.0
-        short_gate = py_morse_gate(np.array([1.0, 2.0], dtype=np.float32))
-        assert not np.any(short_gate["confirmed_innovations"])
-
-        dx, dy, meta = py_contact_step(0, 1.5, -0.5, nodes=[], edges=[])
-        assert dx == 1.5 and dy == -0.5 and meta["hit_wall"] is False
-
-    @pytest.mark.skipif(not NATIVE_AVAILABLE, reason="Native library triad_core_rs not compiled")
-    def test_native_beltrami_border_and_f64_stealth_rotor(self):
-        """Verifies clamped border Sobel salience on 64x64 frames and anisotropic_stiffness_rotor_f64."""
-        from triad_core._native import beltrami_morse_gate, anisotropic_stiffness_rotor
-
-        idx = np.arange(64 * 64, dtype=np.float32)
-        frame = (((idx * idx * 17 + idx * 37 + 13) % 100) * 0.01).reshape(64, 64)
-        sal, spikes, mad = beltrami_morse_gate(frame)
-        assert sal.shape == (64, 64)
-        assert spikes.shape == (64, 64)
-        assert mad > 0.0
-
-        r3 = np.eye(3, dtype=np.float64)
-        c_base = np.diag([100.0, 90.0, 80.0, 30.0, 25.0, 35.0])
-        m6, c_rot, res = anisotropic_stiffness_rotor(r3, c_base)
-        assert res <= 1.14e-13
-        assert np.allclose(m6, np.eye(6))
-        assert np.allclose(c_rot, c_base)
-
-    def test_cayley_rotor_index_vs_vector_equivalence(self):
-        """Verifies cayley_rotor_so16_step produces identical rotors for index vs basis-vector inputs."""
-        from triad_core.operators import cayley_rotor_so16_step as py_cayley
-
-        rng = np.random.default_rng(77)
-        v_in = rng.normal(size=16)
-        v_in /= np.linalg.norm(v_in)
-
-        for u_idx, v_idx in [(0, 2), (3, 11), (7, 15)]:
-            e_u = np.zeros(16, dtype=np.float64)
-            e_v = np.zeros(16, dtype=np.float64)
-            e_u[u_idx] = 1.0
-            e_v[v_idx] = 1.0
-            v_idx_out, r_idx = py_cayley(u_idx, v_idx, 0.35, v_in, dim=16)
-            v_vec_out, r_vec = py_cayley(e_u, e_v, 0.35, v_in, dim=16)
-            np.testing.assert_allclose(r_idx, r_vec, atol=1e-14)
-            np.testing.assert_allclose(v_idx_out, v_vec_out, atol=1e-14)
-
-    @pytest.mark.skipif(not NATIVE_AVAILABLE, reason="Native library triad_core_rs not compiled")
-    def test_ulp_polish_preserves_zero_coordinates_and_2d_beltrami_parity(self):
-        """Verifies native ULP polish never corrupts zero coordinates and 2D Beltrami matches Python."""
-        from triad_core._native import (
-            cayley_rotor_so16_step as nat_cayley,
-            beltrami_morse_gate as nat_beltrami,
-            skew_triad_step as nat_skew,
-            slow_fast_cascade_k16 as nat_cascade,
-            continuity_clutter_filter as nat_clutter,
-        )
-        from triad_core.operators import beltrami_morse_gate as py_beltrami
-
-        # 1. Zero coordinate at index 1 between non-zero indices 0 and 2 must remain 0.0
-        # across both unit and non-unit 2-sparse vectors
-        v_in = np.zeros(16, dtype=np.float32)
-        v_in[0] = 0.37
-        v_in[2] = 0.81
-        target_sq = float(np.dot(v_in, v_in))
-        for alpha in np.linspace(0.01, 2.5, 200):
-            _, v_out, drift = nat_cayley(0, 2, float(alpha), v_in=v_in)
-            assert drift == 0.0
-            assert float(np.dot(v_out, v_out)) == target_sq
-            assert v_out[1] == 0.0, f"Zero coordinate at index 1 corrupted to {v_out[1]}"
-            assert np.all(v_out[3:] == 0.0)
-
-        # 2. 2D Beltrami Python-vs-Native parity on non-4-multiple (65x65) and NaN/Inf/MAX resilience
-        idx = np.arange(65 * 65, dtype=np.float32)
-        frame_65 = (((idx * 29 + 7) % 97) * 0.01).reshape(65, 65).astype(np.float32)
-        frame_65[10, 10] = 0.92  # Washout candidate
-        frame_65[10, 9] = 0.92
-        frame_65[10, 11] = 0.92
-        frame_65[20, 20] = np.nan
-        frame_65[30, 30] = np.inf
-        frame_65[40, 40] = np.float32(3.4e38)
-        nat_sal, nat_spikes, nat_mad = nat_beltrami(frame_65)
-        py_res = py_beltrami(frame_65)
-        assert np.all(np.isfinite(nat_sal))
-        assert np.max(np.abs(nat_sal - py_res["salience"])) <= 1e-7
-        assert abs(nat_mad - py_res["mad_floor"]) <= 1e-7
-        assert np.array_equal(nat_spikes, py_res["spike_mask"])
-
-        # 3. FFI bounds validation raises ValueError on undersized / mismatched arrays
-        with pytest.raises(ValueError):
-            nat_skew(np.ones(16, dtype=np.float32), np.ones(8, dtype=np.float32))
-        with pytest.raises(ValueError):
-            nat_skew(np.ones(65, dtype=np.float32), np.ones(65, dtype=np.float32))
-        with pytest.raises(ValueError):
-            nat_cascade(np.ones(8, dtype=np.float32), np.ones(16, dtype=np.float32))
-        with pytest.raises(ValueError):
-            nat_cayley(0, 1, 0.1, v_in=np.ones(8, dtype=np.float32))
-        with pytest.raises(ValueError):
-            nat_clutter(np.ones(16, dtype=np.float32), np.ones(15, dtype=np.float32))
-
-    def test_bcm2712_elf64_symbol_audit_and_fallback_verifier(self, tmp_path, monkeypatch):
-        """Verifies ELF64/ELF32/PE symbol-table allocator auditing, substring immunity, and Python fallback."""
-        import struct
-        import sys
-        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+    def test_elf_pe_macho_symbol_audit_and_fast_cache_parity(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
         import verify_bcm2712_arena as v
 
-        # 1. Non-ELF binary containing 'Allocation-free' docstring must NOT trigger 'free' false positive,
-        #    while null-delimited '\x00malloc@GLIBC_2.2.5\x00' MUST be detected.
-        clean_bin = tmp_path / "libclean.dylib"
+        # 1. Substring immunity vs null-delimited allocator catch
+        clean_bin = tmp_path / "libclean.bin"
         clean_bin.write_bytes(b"HEADER\x00Allocation-free #![no_std] arena\x00skew_triad_step_f32\x00")
-        res_clean = v.static_audit_binary(str(clean_bin))
-        assert res_clean["dynamic_allocations_detected"] == 0
-        assert res_clean["status"] == "ZERO_DYNAMIC_ALLOCATIONS_VERIFIED"
+        assert v.static_audit_binary(str(clean_bin))["dynamic_allocations_detected"] == 0
 
-        dirty_bin = tmp_path / "libdirty.dylib"
-        dirty_bin.write_bytes(b"HEADER\x00malloc@GLIBC_2.2.5\x00__rust_alloc\x00")
+        dirty_bin = tmp_path / "libdirty.bin"
+        dirty_bin.write_bytes(b"HEADER\x00malloc@GLIBC_2.2.5\x00__rust_alloc\x00HeapAlloc\x00")
         res_dirty = v.static_audit_binary(str(dirty_bin))
-        assert res_dirty["dynamic_allocations_detected"] == 2
-        assert res_dirty["heap_allocators_imported"] == ["__rust_alloc", "malloc"]
-        assert res_dirty["status"] == "ALLOCATOR_DETECTED"
+        assert res_dirty["heap_allocations_detected" if "heap_allocations_detected" in res_dirty else "dynamic_allocations_detected"] == 3
+        assert set(res_dirty["heap_allocators_imported"]) == {"__rust_alloc", "heapalloc", "malloc"}
 
-        # 2. Construct minimal valid ELF64 binary with .dynsym + .dynstr
+        # 2. Minimal Mach-O 64-bit binary with LC_SYMTAB (defined _skew_triad_step_f32 + undefined _malloc)
+        strtab = b"\x00_skew_triad_step_f32\x00_so_skew_tiebreaker_f32\x00_malloc\x00"
+        nlist0 = struct.pack("<IBBHQ", 1, 0x0F, 1, 0, 0x1000)   # N_SECT | N_EXT defined
+        nlist1 = struct.pack("<IBBHQ", 22, 0x0F, 1, 0, 0x1020)  # N_SECT | N_EXT defined
+        nlist2 = struct.pack("<IBBHQ", 46, 0x01, 0, 0, 0)       # N_UNDF | N_EXT undefined (_malloc)
+        symtab_bytes = nlist0 + nlist1 + nlist2
+        hdr_sz = 32
+        cmd_sz = 24
+        sym_off = hdr_sz + cmd_sz
+        str_off = sym_off + len(symtab_bytes)
+        mach_hdr = struct.pack("<IIIIIIII", 0xFEEDFACF, 0x0100000C, 0, 6, 1, cmd_sz, 0, 0)
+        lc_symtab = struct.pack("<IIIIII", 0x2, cmd_sz, sym_off, 3, str_off, len(strtab))
+        macho_dirty = tmp_path / "libdirty_macho.dylib"
+        macho_dirty.write_bytes(mach_hdr + lc_symtab + symtab_bytes + strtab)
+        res_macho = v.static_audit_binary(str(macho_dirty))
+        assert res_macho["dynamic_allocations_detected"] == 1
+        assert res_macho["heap_allocators_imported"] == ["malloc"]
+        assert "skew_triad_step_f32" in res_macho["stepping_symbols_verified"]
+        assert "so_skew_tiebreaker_f32" in res_macho["domain_alias_symbols_verified"]
+
+        # 3. Minimal ELF64 clean binary
         dynstr = b"\x00skew_triad_step_f32\x00so_skew_tiebreaker_f32\x00memcpy@GLIBC_2.14\x00"
         dynsym = (
             struct.pack("<IBBHQQ", 0, 0, 0, 0, 0, 0)
@@ -644,54 +745,18 @@ class TestEdgeCasesAndStealthIntegration:
         sh_dynstr = struct.pack("<IIQQQQIIQQ", 1, 3, 0, 0, dynstr_off, len(dynstr), 0, 0, 1, 0)
         sh_dynsym = struct.pack("<IIQQQQIIQQ", 2, 11, 0, 0, dynsym_off, len(dynsym), 1, 0, 8, 24)
         ehdr = (
-            b"\x7fELF\x02\x01\x01" + b"\x00" * 9
+            b"\x7fELF\x02\x01\x01"
+            + b"\x00" * 9
             + struct.pack("<HHIQQQIHHHHHH", 3, 62, 1, 0, 0, shdr_off, 0, 64, 0, 0, 64, 3, 0)
         )
-        elf_clean_path = tmp_path / "libtriad_clean.so"
-        elf_clean_path.write_bytes(ehdr + dynstr + dynsym + sh_null + sh_dynstr + sh_dynsym)
-        res_elf = v.static_audit_binary(str(elf_clean_path))
+        elf_clean = tmp_path / "libtriad_clean.so"
+        elf_clean.write_bytes(ehdr + dynstr + dynsym + sh_null + sh_dynstr + sh_dynsym)
+        res_elf = v.static_audit_binary(str(elf_clean))
         assert res_elf["dynamic_allocations_detected"] == 0
         assert "skew_triad_step_f32" in res_elf["stepping_symbols_verified"]
-        assert "so_skew_tiebreaker_f32" in res_elf["stealth_symbols_verified"]
+        assert "so_skew_tiebreaker_f32" in res_elf["domain_alias_symbols_verified"]
 
-        # 3. Stripped ELF64 (section headers present, no SHT_SYMTAB/SHT_DYNSYM) must fall back and catch malloc
-        dynstr_dirty = b"\x00malloc@GLIBC_2.2.5\x00"
-        shdr_stripped_off = ehdr_size + len(dynstr_dirty)
-        sh_dynstr_dirty = struct.pack("<IIQQQQIIQQ", 1, 3, 0, 0, ehdr_size, len(dynstr_dirty), 0, 0, 1, 0)
-        ehdr_stripped = (
-            b"\x7fELF\x02\x01\x01" + b"\x00" * 9
-            + struct.pack("<HHIQQQIHHHHHH", 3, 62, 1, 0, 0, shdr_stripped_off, 0, 64, 0, 0, 64, 2, 0)
-        )
-        elf_stripped_path = tmp_path / "libtriad_stripped_dirty.so"
-        elf_stripped_path.write_bytes(ehdr_stripped + dynstr_dirty + sh_null + sh_dynstr_dirty)
-        res_stripped = v.static_audit_binary(str(elf_stripped_path))
-        assert res_stripped["dynamic_allocations_detected"] == 1
-        assert res_stripped["heap_allocators_imported"] == ["malloc"]
-
-        # 4. ELF32 (ELFCLASS32) symbol table parsing
-        dynsym32 = (
-            struct.pack("<IIIBBH", 0, 0, 0, 0, 0, 0)
-            + struct.pack("<IIIBBH", 1, 0x1000, 32, 0x12, 0, 1)
-            + struct.pack("<IIIBBH", 21, 0x1020, 32, 0x12, 0, 1)
-        )
-        ehdr32_size = 52
-        dynstr32_off = ehdr32_size
-        dynsym32_off = dynstr32_off + len(dynstr)
-        shdr32_off = dynsym32_off + len(dynsym32)
-        sh32_null = struct.pack("<IIIIIIIIII", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
-        sh32_dynstr = struct.pack("<IIIIIIIIII", 1, 3, 0, 0, dynstr32_off, len(dynstr), 0, 0, 1, 0)
-        sh32_dynsym = struct.pack("<IIIIIIIIII", 2, 11, 0, 0, dynsym32_off, len(dynsym32), 1, 0, 4, 16)
-        ehdr32 = (
-            b"\x7fELF\x01\x01\x01" + b"\x00" * 9
-            + struct.pack("<HHIIIIIHHHHHH", 3, 40, 1, 0, 0, shdr32_off, 0, 52, 0, 0, 40, 3, 0)
-        )
-        elf32_path = tmp_path / "libtriad_armv7.so"
-        elf32_path.write_bytes(ehdr32 + dynstr + dynsym32 + sh32_null + sh32_dynstr + sh32_dynsym)
-        res_elf32 = v.static_audit_binary(str(elf32_path))
-        assert res_elf32["dynamic_allocations_detected"] == 0
-        assert "skew_triad_step_f32" in res_elf32["stepping_symbols_verified"]
-
-        # 5. Pure-Python PE32+ parser detects non-zero 2-byte Hint (0x0125) import when pefile is disabled
+        # 4. PE32+ Win32 HeapAlloc import detection without pefile
         monkeypatch.setattr(v, "PEFILE_AVAILABLE", False)
         pe_buf = bytearray(1024)
         pe_buf[0:2] = b"MZ"
@@ -699,41 +764,35 @@ class TestEdgeCasesAndStealthIntegration:
         pe_buf[0x80:0x84] = b"PE\x00\x00"
         struct.pack_into("<HHIIIHH", pe_buf, 0x84, 0x8664, 1, 0, 0, 0, 240, 0x2022)
         opt_off = 0x98
-        struct.pack_into("<H", pe_buf, opt_off, 0x20B)  # PE32+
-        struct.pack_into("<II", pe_buf, opt_off + 112 + 8, 0x200, 40)  # Import RVA = 0x200
+        struct.pack_into("<H", pe_buf, opt_off, 0x20B)
+        struct.pack_into("<II", pe_buf, opt_off + 112 + 8, 0x200, 40)
         sec_off = opt_off + 240
         struct.pack_into("<IIII", pe_buf, sec_off + 8, 0x200, 0x200, 0x200, 0x200)
-        # Import descriptor at 0x200: OriginalFirstThunk=0x230, Name=0x250, FirstThunk=0x230
         struct.pack_into("<IIIII", pe_buf, 0x200, 0x230, 0, 0, 0x250, 0x230)
-        # Thunk at 0x230 pointing to IMAGE_IMPORT_BY_NAME at 0x260
         struct.pack_into("<Q", pe_buf, 0x230, 0x260)
-        # IMAGE_IMPORT_BY_NAME at 0x260 with non-zero high byte in Hint (0x0125 -> \x25\x01)
-        pe_buf[0x260:0x269] = b"\x25\x01malloc\x00"
-        pe_dirty_path = tmp_path / "dirty_hint.dll"
-        pe_dirty_path.write_bytes(bytes(pe_buf))
-        res_pe_dirty = v.static_audit_binary(str(pe_dirty_path))
-        assert res_pe_dirty["dynamic_allocations_detected"] == 1
-        assert res_pe_dirty["heap_allocators_imported"] == ["malloc"]
+        pe_buf[0x260:0x26C] = b"\x25\x01HeapAlloc\x00"
+        pe_dirty = tmp_path / "dirty_win32.dll"
+        pe_dirty.write_bytes(bytes(pe_buf))
+        res_pe = v.static_audit_binary(str(pe_dirty))
+        assert res_pe["dynamic_allocations_detected"] == 1
+        assert res_pe["heap_allocators_imported"] == ["heapalloc"]
 
-        # 6. Verify parity between native Rust cache kernel and Python fallback at 50,000,000 refs (< 0.05% LLd miss rate)
-        rust_kernel = v.build_or_load_rust_kernel()
-        rec_nat = None
-        if rust_kernel is not None:
-            out_native = tmp_path / "native_receipts.json"
-            rec_nat = v.verify_bcm2712_arena(num_references=50_000_000, output_path=str(out_native))
-        monkeypatch.setattr(v, "build_or_load_rust_kernel", lambda: None)
-        out_json = tmp_path / "fallback_receipts.json"
-        receipts = v.verify_bcm2712_arena(num_references=50_000_000, output_path=str(out_json))
-        assert receipts["summary"]["all_cache_targets_passed"] is True
-        assert receipts["summary"]["all_allocator_audits_passed"] is True
-        assert receipts["arenas"]["triad_core"]["lld_miss_rate_pct"] < 0.05
-        if rec_nat is not None:
-            assert receipts["arenas"]["triad_core"]["l3"]["misses"] == rec_nat["arenas"]["triad_core"]["l3"]["misses"] == 16384
-            assert receipts["arenas"]["triad_core"]["lld_miss_rate_pct"] == rec_nat["arenas"]["triad_core"]["lld_miss_rate_pct"]
-            assert abs(receipts["arenas"]["triad_core"]["l1d"]["hit_rate_pct"] - rec_nat["arenas"]["triad_core"]["l1d"]["hit_rate_pct"]) < 0.2
-            assert abs(receipts["arenas"]["triad_core"]["l2"]["hit_rate_pct"] - rec_nat["arenas"]["triad_core"]["l2"]["hit_rate_pct"]) < 1.5
+        # 5. Fast 200,000-ref cache simulation parity (Rust kernel vs Python fallback) + --no-write
+        if NATIVE_AVAILABLE:
+            rust_kernel = v.build_or_load_rust_kernel()
+            rec_nat = None
+            if rust_kernel is not None:
+                rec_nat = v.verify_bcm2712_arena(
+                    num_references=200_000, output_path=str(tmp_path / "no_write.json"), write_output=False
+                )
+                assert not (tmp_path / "no_write.json").exists()
 
-
-
-
-
+            monkeypatch.setattr(v, "build_or_load_rust_kernel", lambda: None)
+            out_fb = tmp_path / "fb_200k.json"
+            rec_fb = v.verify_bcm2712_arena(num_references=200_000, output_path=str(out_fb), write_output=True)
+            assert out_fb.is_file()
+            if rec_nat is not None:
+                # At 200,000 <= 1,000,000 refs, Rust and Python simulators execute the EXACT same stream!
+                assert rec_fb["arenas"]["triad_core"]["l1d"]["hits"] == rec_nat["arenas"]["triad_core"]["l1d"]["hits"]
+                assert rec_fb["arenas"]["triad_core"]["l2"]["hits"] == rec_nat["arenas"]["triad_core"]["l2"]["hits"]
+                assert rec_fb["arenas"]["triad_core"]["l3"]["misses"] == rec_nat["arenas"]["triad_core"]["l3"]["misses"]

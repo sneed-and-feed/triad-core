@@ -1,45 +1,52 @@
+import Mathlib.Analysis.SpecialFunctions.Pow.Real
 import Mathlib.Analysis.SpecialFunctions.Trigonometric.Basic
-import Mathlib.Tactic
+import Mathlib.Algebra.BigOperators.Fin
+import Mathlib.Tactic.FinCases
+import Mathlib.Tactic.Linarith
+import Mathlib.Tactic.LinearCombination
+import Mathlib.Tactic.NormNum
+import Mathlib.Tactic.Positivity
+import Mathlib.Tactic.Ring
 
 /-!
 # TriadCore: Standalone Proof-Carrying Core Primitives (Theorems 2.1–2.11)
 
-This module formalizes the machine-checked mathematical core of `sneed-and-feed/triad-core`,
-unifying the six fundamental primitives shared across the DarkSnail constellation:
+This module formalizes the machine-checked mathematical core of `triad-core`,
+unifying the foundational geometric, algebraic, and physical operators:
 
 1. **Theorem 2.1 (`skew_triad_swap_neg`, `skew_triad_self_zero`)**:
    $\mathfrak{so}(C)$ Skew-Symmetric Bilinear Triad antisymmetry and vanishing self-interaction.
 2. **Theorem 2.2 (`occlusion_triad_breaks_symmetric_tie`)**:
    Exact tie-breaking of symmetric 2-color collision readouts via bilinear triad shift.
-3. **Theorem 2.3 (`darksnail_readout_energy_conservation`)**:
-   Pointwise zero-energy-explosion orthogonality: $\langle v, B_W(u, v) \rangle = 0$.
-4. **Theorem 2.4 (`darksnail_step0_system1_homotopy`)**:
-   Step-0 System 1 homotopy equivalence: full readout reduces identically to baseline.
+3. **Theorem 2.3 (`triad_readout_energy_conservation`, `triad_tangent_step_pythagorean`)**:
+   Pointwise orthogonality $\langle v, B_W(u, v) \rangle = 0$ and exact Pythagorean tangent step energy.
+4. **Theorem 2.4 (`triad_step0_baseline_homotopy`)**:
+   Step-0 baseline homotopy equivalence: zero-perturbation readout reduces identically to baseline.
 5. **Theorem 2.5 (`rope2d_medoid_relative_invariance`, `rope2d_arithmetic_norm_lt`)**:
    2D Axial RoPE medoid relative displacement invariance and strict patch-averaging attenuation.
-6. **Theorem 2.6 (`darksnail_multistep_spherical_invariance`, `darksnail_multistep_step0_homotopy`)**:
-   Multi-step unrolled Slow-Fast spherical cascade norm invariance ($0.000\mathrm{e}{+}00$ drift).
-7. **Theorem 2.7 (`elasticEnergy6_rotateStiffness6`, `so6_stiffness_preserves_pos_def`,
-   `so6_stiffness_trace_conservation`, `morseImpulse_iff_strict_extremum`,
-   `caliper_morse_rejects_washout_step`, `caliper_morse_shields_thin_stringer`)**:
-   $\mathrm{SO}(6)$ Kelvin-Mandel stiffness rotor trace/energy conservation and discrete Morse shielding.
+6. **Theorem 2.6 (`triad_multistep_spherical_invariance`, `triad_multistep_step0_homotopy`)**:
+   Multi-step unrolled spherical cascade norm invariance and zero-perturbation trajectory homotopy.
+7. **Theorem 2.7 (`kelvinMandelLift6_dipRotation3`, `elasticEnergy6_rotateStiffness6`,
+   `so6_stiffness_preserves_pos_def`, `so6_stiffness_trace_conservation`,
+   `morseImpulse_iff_strict_extremum`, `morse_rejects_monotone_ramp`, `morse_shields_impulse_spike`)**:
+   $\mathrm{SO}(3) \to \mathrm{SO}(6)$ Kelvin-Mandel stiffness lift, trace/energy conservation, and discrete Morse shielding.
 8. **Theorem 2.8 (`cross3_eq_triadOperator`, `mhd_euler_force_balance_bijection`,
-   `mhd_flux_surface_confinement_iff`, `stellarator_parity_breaks_tie_and_conserves_flux`,
-   `stellarator_zero_torsion_homotopy_iff`)**:
+   `mhd_balance_implies_flux_confinement`, `mhd_flux_surface_confinement_iff`,
+   `stellarator_parity_breaks_tie_and_conserves_flux`, `stellarator_zero_torsion_homotopy_iff`)**:
    3D Ideal MHD $\leftrightarrow$ Euler force balance bijection and tangent flux confinement.
 9. **Theorem 2.9 (`sub_alfvenic_beltrami_homotopy_zero_flow`, `sub_alfvenic_beltrami_pos`,
    `beltrami_cross_helicity_collinear_lorentz_vanishes`, `mrxmhd_flow_bernoulli_jump_conservation`,
-   `kam_sub_alfvenic_ellipticity_and_gap`)**:
-   Relaxed-Flow MRxMHD Bernoulli jump law and collinear Beltrami Lorentz vanishing.
-10. **Theorem 2.10a (`cayley_rank2_orthogonality` / `cayley_rotor_orthogonality`)**:
-    Online Rank-2 $\mathfrak{so}(n)$ Cayley transform rotor column-orthonormality $R^\top R = I_n$
-    and Euclidean vector norm preservation $\|R x\|^2 = \|x\|^2$.
-11. **Theorem 2.10b (`contact_sheaf_non_penetration_invariant` / `contact_sheaf_unilateral_non_penetration`)**:
-    $\mathrm{SE}(2)$ Contact Sheaf normal coboundary condition $(\delta v)_n(e) \ge 0$ unilateral
-    non-penetration guarantee with unconstrained tangential sliding freedom.
-12. **Theorem 2.11 (`sram_arena_layout_verified` / `sram_arena_cacheline_disjoint_and_bounded`)**:
-    Broadcom BCM2712 SRAM `TriadUniversalArena` 64-byte cache-line alignment, pairwise
-    sub-buffer disjointness, and strict $\le 1,258,291\text{ B} < 2.0\text{ MB}$ memory ceiling.
+   `kam_sub_alfvenic_ellipticity_and_gap`, `kam_admissible_implies_nonresonant`)**:
+   Relaxed-Flow MRxMHD Bernoulli jump law, collinear Beltrami Lorentz vanishing, and KAM non-resonance.
+10. **Theorem 2.10a (`cayley_rank2_orthogonality_nd`, `skewWedge_gram_schmidt`, `cayley_rank2_orthogonality`)**:
+    Arbitrary-dimension Rank-2 $\mathfrak{so}(n)$ Cayley transform rotor exact solution, Euclidean norm
+    preservation $\|R x\|^2 = \|x\|^2$, and $n \times n$ column-orthonormality $R^\top R = I_n$.
+11. **Theorem 2.10b (`contact_sheaf_moreau_projection`, `contact_sheaf_non_penetration_invariant`)**:
+    $\mathrm{SE}(2)$ Contact Sheaf unilateral Moreau projection, normal non-penetration $(\delta v)_n \ge 0$,
+    tangential slip preservation, and kinetic energy dissipation.
+12. **Theorem 2.11 (`sram_arena_layout_verified`, `sram_arena_cacheline_disjoint_and_bounded`)**:
+    Broadcom BCM2712 SRAM `TriadUniversalArena` 24-partition 64-byte cache-line alignment, contiguous
+    byte-for-byte packing ($894,912\text{ B}$), pairwise disjointness, and $\le 1,258,291\text{ B} < 2.0\text{ MB}$ ceiling.
 -/
 
 namespace TriadCore
@@ -74,6 +81,30 @@ theorem triad_pointwise_orthogonal {M : ℕ} (W : Fin M → Fin M → Fin M → 
   rw [sum_comm]
   exact sum_congr rfl fun j _ => sum_congr rfl fun k _ => by ring
 
+lemma shellEnergy_nonneg {M : ℕ} (x : Fin M → ℝ) : 0 ≤ shellEnergy x :=
+  Finset.sum_nonneg (s := Finset.univ) fun k _ => mul_self_nonneg (x k)
+
+lemma shellEnergy_eq_zero_iff {M : ℕ} (x : Fin M → ℝ) :
+    shellEnergy x = 0 ↔ ∀ k : Fin M, x k = 0 := by
+  unfold shellEnergy shellInner
+  simp [Finset.sum_eq_zero_iff_of_nonneg (fun k _ => mul_self_nonneg (x k))]
+
+lemma shellEnergy_add_of_orthogonal {M : ℕ} (v δv : Fin M → ℝ)
+    (h_orth : shellInner v δv = 0) :
+    shellEnergy (fun k => v k + δv k) = shellEnergy v + shellEnergy δv := by
+  have h_expand :
+      shellEnergy (fun k => v k + δv k) =
+        shellEnergy v + 2 * shellInner v δv + shellEnergy δv := by
+    unfold shellEnergy shellInner
+    simp only [← Finset.sum_add_distrib, Finset.mul_sum]
+    exact Finset.sum_congr rfl fun k _ => by ring
+  linarith
+
+lemma shellEnergy_scale {M : ℕ} (c : ℝ) (x : Fin M → ℝ) :
+    shellEnergy (fun k => c * x k) = c ^ 2 * shellEnergy x := by
+  unfold shellEnergy shellInner; rw [Finset.mul_sum]
+  exact Finset.sum_congr rfl fun k _ => by ring
+
 /-! ### Theorem 2.1: Skew-Symmetric Color-Occlusion Antisymmetry -/
 
 /-- Directed interaction tensor $S(W, i, c_1, c_2) = W(i, c_1, c_2) - W(i, c_2, c_1)$. -/
@@ -81,7 +112,7 @@ def skewTriad {C : ℕ} (W : Fin C → Fin C → Fin C → ℝ) (i c₁ c₂ : F
   W i c₁ c₂ - W i c₂ c₁
 
 /-- **Theorem 2.1 (`skew_triad_swap_neg`)**:
-Swapping competing colors strictly negates directed interaction:
+Swapping competing modes strictly negates directed interaction:
 $$S(W, i, c_2, c_1) = -S(W, i, c_1, c_2),$$
 and self-interaction vanishes identically: $S(W, i, c, c) = 0$. -/
 theorem skew_triad_swap_neg {C : ℕ} (W : Fin C → Fin C → Fin C → ℝ) (i c₁ c₂ : Fin C) :
@@ -145,31 +176,65 @@ theorem occlusion_triad_breaks_symmetric_tie {C : ℕ}
       ring
   exact ⟨h_diff, fun hW => by nlinarith [mul_pos hβ hα]⟩
 
-/-! ### Theorem 2.3: Readout Energy Conservation -/
+/-! ### Theorem 2.3: Readout Energy Conservation & Tangent Step Pythagorean Identity -/
 
-/-- **Theorem 2.3 (`darksnail_readout_energy_conservation`)**:
+/-- **Theorem 2.3a (`triad_readout_energy_conservation`)**:
 For any mode vectors $u, v$ and coupling tensor $W$, $\langle v, B_W(u, v) \rangle = 0$,
-and the Slow-Fast recurrent pump has zero radial energy growth. -/
-theorem darksnail_readout_energy_conservation {C M : ℕ}
+and the recurrent triad pump has zero radial energy power injection. -/
+theorem triad_readout_energy_conservation {C M : ℕ}
     (W : Fin C → Fin C → Fin C → ℝ) (u v : Fin C → ℝ)
     (W_rec : Fin M → Fin M → Fin M → ℝ) (z_H z_L : Fin M → ℝ) :
     (∑ k : Fin C, v k * triadOperator W u v k) = 0 ∧
     shellInner z_L (triadOperator W_rec z_H z_L) = 0 :=
   ⟨triad_pointwise_orthogonal W u v, triad_pointwise_orthogonal W_rec z_H z_L⟩
 
-/-! ### Theorem 2.4: Step-0 System 1 Homotopy Equivalence -/
+/-- Backwards-compatible alias for `triad_readout_energy_conservation`. -/
+theorem darksnail_readout_energy_conservation {C M : ℕ}
+    (W : Fin C → Fin C → Fin C → ℝ) (u v : Fin C → ℝ)
+    (W_rec : Fin M → Fin M → Fin M → ℝ) (z_H z_L : Fin M → ℝ) :
+    (∑ k : Fin C, v k * triadOperator W u v k) = 0 ∧
+    shellInner z_L (triadOperator W_rec z_H z_L) = 0 :=
+  triad_readout_energy_conservation W u v W_rec z_H z_L
 
-/-- Full readout combining System 1 baseline, symmetric shift, and skew triad shift. -/
-def darksnailReadout (C : ℕ) (ℓ_S1 Δ_sym : Fin C → ℝ)
+/-- **Theorem 2.3b (`triad_tangent_step_pythagorean`)**:
+Because $B_W(u, v) \perp v$, an Euler tangent step $v + \gamma B_W(u, v)$ satisfies the exact
+Pythagorean energy decomposition $\|v + \gamma B_W(u, v)\|_2^2 = \|v\|_2^2 + \gamma^2 \|B_W(u, v)\|_2^2$. -/
+theorem triad_tangent_step_pythagorean {M : ℕ} (γ : ℝ)
+    (W : Fin M → Fin M → Fin M → ℝ) (u v : Fin M → ℝ) :
+    shellEnergy (fun k => v k + γ * triadOperator W u v k) =
+      shellEnergy v + γ ^ 2 * shellEnergy (triadOperator W u v) := by
+  have h_orth : shellInner v (fun k => γ * triadOperator W u v k) = 0 := by
+    have h : shellInner v (fun k => γ * triadOperator W u v k) =
+        γ * shellInner v (triadOperator W u v) := by
+      unfold shellInner; rw [Finset.mul_sum]
+      exact Finset.sum_congr rfl fun k _ => by ring
+    rw [h, triad_pointwise_orthogonal, mul_zero]
+  rw [shellEnergy_add_of_orthogonal v _ h_orth, shellEnergy_scale]
+
+/-! ### Theorem 2.4: Step-0 Baseline Homotopy Equivalence -/
+
+/-- Full readout combining baseline $\ell_0$, symmetric shift $\Delta_{\mathrm{sym}}$, and skew triad shift. -/
+def triadReadout (C : ℕ) (ℓ_base Δ_sym : Fin C → ℝ)
     (W : Fin C → Fin C → Fin C → ℝ) (u v : Fin C → ℝ) (k : Fin C) : ℝ :=
-  ℓ_S1 k + Δ_sym k + triadOperator W u v k
+  ℓ_base k + Δ_sym k + triadOperator W u v k
 
-/-- **Theorem 2.4 (`darksnail_step0_system1_homotopy`)**:
-At Step-0 ($\Delta_{\mathrm{sym}} = 0, W = 0$), the full readout reduces identically to System 1. -/
+/-- Backwards-compatible alias for `triadReadout`. -/
+abbrev darksnailReadout : (C : ℕ) → (Fin C → ℝ) → (Fin C → ℝ) →
+    (Fin C → Fin C → Fin C → ℝ) → (Fin C → ℝ) → (Fin C → ℝ) → Fin C → ℝ :=
+  triadReadout
+
+/-- **Theorem 2.4 (`triad_step0_baseline_homotopy`)**:
+At Step-0 ($\Delta_{\mathrm{sym}} = 0, W = 0$), the full readout reduces identically to the baseline. -/
+theorem triad_step0_baseline_homotopy {C : ℕ}
+    (ℓ_base u v : Fin C → ℝ) (k : Fin C) :
+    triadReadout C ℓ_base 0 0 u v k = ℓ_base k := by
+  simp [triadReadout, triadOperator]
+
+/-- Backwards-compatible alias for `triad_step0_baseline_homotopy`. -/
 theorem darksnail_step0_system1_homotopy {C : ℕ}
-    (ℓ_S1 u v : Fin C → ℝ) (k : Fin C) :
-    darksnailReadout C ℓ_S1 0 0 u v k = ℓ_S1 k := by
-  simp [darksnailReadout, triadOperator]
+    (ℓ_base u v : Fin C → ℝ) (k : Fin C) :
+    darksnailReadout C ℓ_base 0 0 u v k = ℓ_base k :=
+  triad_step0_baseline_homotopy ℓ_base u v k
 
 /-! ### Theorem 2.5: 2D Axial RoPE Medoid Invariance & Patch-Averaging Attenuation -/
 
@@ -230,7 +295,7 @@ theorem rope2d_arithmetic_norm_lt
   have hcx := Real.cos_le_one (θ_x1 - θ_x2)
   rcases h_att with ⟨h1, h2⟩ | ⟨h1, h2⟩ <;> nlinarith
 
-/-! ### Theorem 2.6: Multi-Step Unrolled Slow-Fast Spherical Invariance -/
+/-! ### Theorem 2.6: Multi-Step Unrolled Spherical Cascade Invariance -/
 
 def tangentTriadStep (M : ℕ) (γ : ℝ) (W_rec : Fin M → Fin M → Fin M → ℝ)
     (u v : Fin M → ℝ) (k : Fin M) : ℝ :=
@@ -249,14 +314,6 @@ noncomputable def multistepSphericalTriad (M : ℕ) (γ : ℕ → ℝ)
   | 0 => v₀
   | t + 1 => sphericalTriadStep M (γ t) (W_rec t) (u t) (multistepSphericalTriad M γ W_rec u v₀ t)
 
-lemma shellEnergy_nonneg {M : ℕ} (x : Fin M → ℝ) : 0 ≤ shellEnergy x :=
-  Finset.sum_nonneg (s := Finset.univ) fun k _ => mul_self_nonneg (x k)
-
-lemma shellEnergy_eq_zero_iff {M : ℕ} (x : Fin M → ℝ) :
-    shellEnergy x = 0 ↔ ∀ k : Fin M, x k = 0 := by
-  unfold shellEnergy shellInner
-  simp [Finset.sum_eq_zero_iff_of_nonneg (fun k _ => mul_self_nonneg (x k))]
-
 lemma tangentTriadStep_orthogonal {M : ℕ} (γ : ℝ) (W_rec : Fin M → Fin M → Fin M → ℝ)
     (u v : Fin M → ℝ) :
     shellInner v (tangentTriadStep M γ W_rec u v) = 0 := by
@@ -265,22 +322,6 @@ lemma tangentTriadStep_orthogonal {M : ℕ} (γ : ℝ) (W_rec : Fin M → Fin M 
     unfold shellInner tangentTriadStep; rw [Finset.mul_sum]
     exact Finset.sum_congr rfl fun k _ => by ring
   rw [h, triad_pointwise_orthogonal, mul_zero]
-
-lemma shellEnergy_add_of_orthogonal {M : ℕ} (v δv : Fin M → ℝ)
-    (h_orth : shellInner v δv = 0) :
-    shellEnergy (fun k => v k + δv k) = shellEnergy v + shellEnergy δv := by
-  have h_expand :
-      shellEnergy (fun k => v k + δv k) =
-        shellEnergy v + 2 * shellInner v δv + shellEnergy δv := by
-    unfold shellEnergy shellInner
-    simp only [← Finset.sum_add_distrib, Finset.mul_sum]
-    exact Finset.sum_congr rfl fun k _ => by ring
-  linarith
-
-lemma shellEnergy_scale {M : ℕ} (c : ℝ) (x : Fin M → ℝ) :
-    shellEnergy (fun k => c * x k) = c ^ 2 * shellEnergy x := by
-  unfold shellEnergy shellInner; rw [Finset.mul_sum]
-  exact Finset.sum_congr rfl fun k _ => by ring
 
 lemma sphericalTriadStep_preserves_energy {M : ℕ} (γ : ℝ)
     (W_rec : Fin M → Fin M → Fin M → ℝ) (u v : Fin M → ℝ) :
@@ -297,10 +338,10 @@ lemma sphericalTriadStep_preserves_energy {M : ℕ} (γ : ℝ)
     rw [div_pow, Real.sq_sqrt hv_nonneg, Real.sq_sqrt (le_of_lt h_upd_pos),
         div_mul_cancel₀ _ (ne_of_gt h_upd_pos)]
 
-/-- **Theorem 2.6a (`darksnail_multistep_spherical_invariance`)**:
-Across any $T$-step unrolled cascade, the terminal retracted state preserves exact initial norm:
+/-- **Theorem 2.6a (`triad_multistep_spherical_invariance`)**:
+Across any $T$-step unrolled spherical cascade, the terminal retracted state preserves exact initial norm:
 $$\|\tilde{v}_L^{(T)}\|_2^2 = \|v_L^{(0)}\|_2^2.$$ -/
-theorem darksnail_multistep_spherical_invariance {M : ℕ}
+theorem triad_multistep_spherical_invariance {M : ℕ}
     (γ : ℕ → ℝ) (W_rec : ℕ → Fin M → Fin M → Fin M → ℝ)
     (u : ℕ → Fin M → ℝ) (v₀ : Fin M → ℝ) (T : ℕ) :
     shellEnergy (multistepSphericalTriad M γ W_rec u v₀ T) = shellEnergy v₀ ∧
@@ -312,6 +353,17 @@ theorem darksnail_multistep_spherical_invariance {M : ℕ}
   induction T with
   | zero => rfl
   | succ t ih => simp [multistepSphericalTriad, sphericalTriadStep_preserves_energy, ih]
+
+/-- Backwards-compatible alias for `triad_multistep_spherical_invariance`. -/
+theorem darksnail_multistep_spherical_invariance {M : ℕ}
+    (γ : ℕ → ℝ) (W_rec : ℕ → Fin M → Fin M → Fin M → ℝ)
+    (u : ℕ → Fin M → ℝ) (v₀ : Fin M → ℝ) (T : ℕ) :
+    shellEnergy (multistepSphericalTriad M γ W_rec u v₀ T) = shellEnergy v₀ ∧
+    (∀ t : ℕ,
+      let v_t := multistepSphericalTriad M γ W_rec u v₀ t
+      let δv_t := tangentTriadStep M (γ t) (W_rec t) (u t) v_t
+      shellInner v_t δv_t = 0) :=
+  triad_multistep_spherical_invariance γ W_rec u v₀ T
 
 lemma sphericalTriadStep_zero {M : ℕ} (γ : ℝ) (u v : Fin M → ℝ) :
     sphericalTriadStep M γ 0 u v = v := by
@@ -325,37 +377,56 @@ lemma sphericalTriadStep_zero {M : ℕ} (γ : ℝ) (u v : Fin M → ℝ) :
   · have hv_pos := lt_of_le_of_ne (shellEnergy_nonneg v) (Ne.symm hv0)
     rw [div_self (ne_of_gt (Real.sqrt_pos.mpr hv_pos)), one_mul]
 
-def system1CarryTrajectory {M : ℕ}
-    (step_S1 : ℕ → (Fin M → ℝ) × (Fin M → ℝ) → (Fin M → ℝ) × (Fin M → ℝ))
+/-- Baseline unperturbed two-timescale trajectory map. -/
+def baselineCarryTrajectory {M : ℕ}
+    (step_base : ℕ → (Fin M → ℝ) × (Fin M → ℝ) → (Fin M → ℝ) × (Fin M → ℝ))
     (z₀ : (Fin M → ℝ) × (Fin M → ℝ)) : ℕ → (Fin M → ℝ) × (Fin M → ℝ)
   | 0 => z₀
-  | t + 1 => step_S1 t (system1CarryTrajectory step_S1 z₀ t)
+  | t + 1 => step_base t (baselineCarryTrajectory step_base z₀ t)
 
-noncomputable def darksnailCarryTrajectory {M : ℕ}
-    (step_S1 : ℕ → (Fin M → ℝ) × (Fin M → ℝ) → (Fin M → ℝ) × (Fin M → ℝ))
+/-- Backwards-compatible alias for `baselineCarryTrajectory`. -/
+abbrev system1CarryTrajectory {M : ℕ} := @baselineCarryTrajectory M
+
+/-- Coupled Slow-Fast spherical triad carry trajectory. -/
+noncomputable def triadCarryTrajectory {M : ℕ}
+    (step_base : ℕ → (Fin M → ℝ) × (Fin M → ℝ) → (Fin M → ℝ) × (Fin M → ℝ))
     (γ : ℕ → ℝ) (W_rec : ℕ → Fin M → Fin M → Fin M → ℝ)
     (δz_H δz_L : ℕ → Fin M → ℝ)
     (z₀ : (Fin M → ℝ) × (Fin M → ℝ)) : ℕ → (Fin M → ℝ) × (Fin M → ℝ)
   | 0 => z₀
   | t + 1 =>
-      let z_t := darksnailCarryTrajectory step_S1 γ W_rec δz_H δz_L z₀ t
+      let z_t := triadCarryTrajectory step_base γ W_rec δz_H δz_L z₀ t
       let v_tilde := sphericalTriadStep M (γ t) (W_rec t) z_t.1 z_t.2
-      step_S1 t (fun k => z_t.1 k + δz_H t k, fun k => v_tilde k + δz_L t k)
+      step_base t (fun k => z_t.1 k + δz_H t k, fun k => v_tilde k + δz_L t k)
 
-/-- **Theorem 2.6b (`darksnail_multistep_step0_homotopy`)**:
-At $W_{\mathrm{rec}} = 0$ and $\delta z = 0$, the $T$-step unrolled cascade reduces identically to System 1. -/
-theorem darksnail_multistep_step0_homotopy {M : ℕ}
-    (step_S1 : ℕ → (Fin M → ℝ) × (Fin M → ℝ) → (Fin M → ℝ) × (Fin M → ℝ))
+/-- Backwards-compatible alias for `triadCarryTrajectory`. -/
+noncomputable abbrev darksnailCarryTrajectory {M : ℕ} := @triadCarryTrajectory M
+
+/-- **Theorem 2.6b (`triad_multistep_step0_homotopy`)**:
+At $W_{\mathrm{rec}} = 0$ and $\delta z = 0$, the $T$-step unrolled cascade reduces identically
+to the unperturbed baseline trajectory. -/
+theorem triad_multistep_step0_homotopy {M : ℕ}
+    (step_base : ℕ → (Fin M → ℝ) × (Fin M → ℝ) → (Fin M → ℝ) × (Fin M → ℝ))
     (γ : ℕ → ℝ) (u : ℕ → Fin M → ℝ) (v₀ : Fin M → ℝ)
     (z₀ : (Fin M → ℝ) × (Fin M → ℝ)) (T : ℕ) :
     multistepSphericalTriad M γ 0 u v₀ T = v₀ ∧
-    darksnailCarryTrajectory step_S1 γ 0 0 0 z₀ T =
-      system1CarryTrajectory step_S1 z₀ T := by
+    triadCarryTrajectory step_base γ 0 0 0 z₀ T =
+      baselineCarryTrajectory step_base z₀ T := by
   constructor <;> induction T with
   | zero => rfl
   | succ t ih =>
-    simp [multistepSphericalTriad, darksnailCarryTrajectory, system1CarryTrajectory,
+    simp [multistepSphericalTriad, triadCarryTrajectory, baselineCarryTrajectory,
           ih, sphericalTriadStep_zero]
+
+/-- Backwards-compatible alias for `triad_multistep_step0_homotopy`. -/
+theorem darksnail_multistep_step0_homotopy {M : ℕ}
+    (step_base : ℕ → (Fin M → ℝ) × (Fin M → ℝ) → (Fin M → ℝ) × (Fin M → ℝ))
+    (γ : ℕ → ℝ) (u : ℕ → Fin M → ℝ) (v₀ : Fin M → ℝ)
+    (z₀ : (Fin M → ℝ) × (Fin M → ℝ)) (T : ℕ) :
+    multistepSphericalTriad M γ 0 u v₀ T = v₀ ∧
+    darksnailCarryTrajectory step_base γ 0 0 0 z₀ T =
+      system1CarryTrajectory step_base z₀ T :=
+  triad_multistep_step0_homotopy step_base γ u v₀ z₀ T
 
 /-! ### Theorem 2.7: SO(6) Kelvin-Mandel Stiffness Rotor & Discrete Morse Shielding -/
 
@@ -389,6 +460,42 @@ lemma isOrthogonal6_of_rowOrthonormal6 (M : Fin 6 → Fin 6 → ℝ)
         simp only [Fin.sum_univ_six]; ring
     _ = ∑ k : Fin 6, x k * x k := by simp [hM _ _]
 
+/-- 3D structural dip rotation in the $(x, z)$ plane:
+$$R_{\mathrm{dip}}(\theta) = \begin{pmatrix} \cos\theta & 0 & \sin\theta \\ 0 & 1 & 0 \\ -\sin\theta & 0 & \cos\theta \end{pmatrix}.$$ -/
+noncomputable def dipRotation3 (θ : ℝ) (i j : Fin 3) : ℝ :=
+  match i.val, j.val with
+  | 0, 0 => Real.cos θ
+  | 0, 2 => Real.sin θ
+  | 1, 1 => 1
+  | 2, 0 => -Real.sin θ
+  | 2, 2 => Real.cos θ
+  | _, _ => 0
+
+/-- General $\mathrm{SO}(3) \to \mathrm{SO}(6)$ symmetric tensor Kelvin-Mandel lift
+(`build_kelvin_mandel_so6_rotor_matrix_f64` in `lib.rs`). -/
+noncomputable def kelvinMandelLift6 (R : Fin 3 → Fin 3 → ℝ) (i j : Fin 6) : ℝ :=
+  let s2 := Real.sqrt 2
+  match i.val, j.val with
+  | 0, 0 => R 0 0 * R 0 0 | 0, 1 => R 0 1 * R 0 1 | 0, 2 => R 0 2 * R 0 2
+  | 0, 3 => s2 * R 0 1 * R 0 2 | 0, 4 => s2 * R 0 0 * R 0 2 | 0, 5 => s2 * R 0 0 * R 0 1
+  | 1, 0 => R 1 0 * R 1 0 | 1, 1 => R 1 1 * R 1 1 | 1, 2 => R 1 2 * R 1 2
+  | 1, 3 => s2 * R 1 1 * R 1 2 | 1, 4 => s2 * R 1 0 * R 1 2 | 1, 5 => s2 * R 1 0 * R 1 1
+  | 2, 0 => R 2 0 * R 2 0 | 2, 1 => R 2 1 * R 2 1 | 2, 2 => R 2 2 * R 2 2
+  | 2, 3 => s2 * R 2 1 * R 2 2 | 2, 4 => s2 * R 2 0 * R 2 2 | 2, 5 => s2 * R 2 0 * R 2 1
+  | 3, 0 => s2 * R 1 0 * R 2 0 | 3, 1 => s2 * R 1 1 * R 2 1 | 3, 2 => s2 * R 1 2 * R 2 2
+  | 3, 3 => R 1 1 * R 2 2 + R 1 2 * R 2 1
+  | 3, 4 => R 1 0 * R 2 2 + R 1 2 * R 2 0
+  | 3, 5 => R 1 0 * R 2 1 + R 1 1 * R 2 0
+  | 4, 0 => s2 * R 0 0 * R 2 0 | 4, 1 => s2 * R 0 1 * R 2 1 | 4, 2 => s2 * R 0 2 * R 2 2
+  | 4, 3 => R 0 1 * R 2 2 + R 0 2 * R 2 1
+  | 4, 4 => R 0 0 * R 2 2 + R 0 2 * R 2 0
+  | 4, 5 => R 0 0 * R 2 1 + R 0 1 * R 2 0
+  | 5, 0 => s2 * R 0 0 * R 1 0 | 5, 1 => s2 * R 0 1 * R 1 1 | 5, 2 => s2 * R 0 2 * R 1 2
+  | 5, 3 => R 0 1 * R 1 2 + R 0 2 * R 1 1
+  | 5, 4 => R 0 0 * R 1 2 + R 0 2 * R 1 0
+  | 5, 5 => R 0 0 * R 1 1 + R 0 1 * R 1 0
+  | _, _ => 0
+
 noncomputable def kelvinMandelDipRotor (θ : ℝ) (i j : Fin 6) : ℝ :=
   let c := Real.cos θ
   let s := Real.sin θ
@@ -409,6 +516,15 @@ noncomputable def kelvinMandelDipRotor (θ : ℝ) (i j : Fin 6) : ℝ :=
   | 5, 3 => s
   | 5, 5 => c
   | _, _ => 0
+
+/-- **Theorem 2.7₀ (`kelvinMandelLift6_dipRotation3`)**:
+The general $\mathrm{SO}(3) \to \mathrm{SO}(6)$ Kelvin-Mandel lift evaluated on `dipRotation3 θ`
+equals the closed-form `kelvinMandelDipRotor θ` matrix entry-for-entry. -/
+theorem kelvinMandelLift6_dipRotation3 (θ : ℝ) :
+    kelvinMandelLift6 (dipRotation3 θ) = kelvinMandelDipRotor θ := by
+  funext i j
+  fin_cases i <;> fin_cases j <;>
+    simp [kelvinMandelLift6, dipRotation3, kelvinMandelDipRotor] <;> ring
 
 lemma kelvinMandelDipRotor_orthonormal (θ : ℝ) :
     IsRowOrthonormal6 (kelvinMandelDipRotor θ) ∧
@@ -478,9 +594,10 @@ theorem morseImpulse_iff_strict_extremum (v : ℤ → ℝ) (z : ℤ) :
   unfold isMorseImpulse morseImpulseProd deltaMinus deltaPlus
   rw [mul_pos_iff]; simp only [sub_pos, sub_neg]
 
-/-- **Theorem 2.7e (`caliper_morse_rejects_washout_step`)**:
-Monotone compaction ramps and single-sided flat steps are strictly rejected. -/
-theorem caliper_morse_rejects_washout_step (v : ℤ → ℝ) (z : ℤ) :
+/-- **Theorem 2.7e (`morse_rejects_monotone_ramp`)**:
+Monotone ramps and single-sided flat steps produce non-positive discrete Morse product
+and are strictly rejected by the innovation gate. -/
+theorem morse_rejects_monotone_ramp (v : ℤ → ℝ) (z : ℤ) :
     ((v z = v (z - 1) ∨ v z = v (z + 1)) →
       morseImpulseProd v z = 0 ∧ ¬ isMorseImpulse v z) ∧
     (((v (z - 1) ≤ v z ∧ v z ≤ v (z + 1)) ∨ (v (z + 1) ≤ v z ∧ v z ≤ v (z - 1))) →
@@ -493,9 +610,18 @@ theorem caliper_morse_rejects_washout_step (v : ℤ → ℝ) (z : ℤ) :
       unfold morseImpulseProd deltaMinus deltaPlus; rcases h_mono with ⟨h1, h2⟩ | ⟨h1, h2⟩ <;> nlinarith
     exact ⟨h_le, by unfold isMorseImpulse; linarith⟩
 
-/-- **Theorem 2.7f (`caliper_morse_shields_thin_stringer`)**:
-Thin-bed spike impulses are recovered at 100% amplitude. -/
-theorem caliper_morse_shields_thin_stringer (v : ℤ → ℝ) (z : ℤ) (v_bg δ_spike : ℝ)
+/-- Backwards-compatible alias for `morse_rejects_monotone_ramp`. -/
+theorem caliper_morse_rejects_washout_step (v : ℤ → ℝ) (z : ℤ) :
+    ((v z = v (z - 1) ∨ v z = v (z + 1)) →
+      morseImpulseProd v z = 0 ∧ ¬ isMorseImpulse v z) ∧
+    (((v (z - 1) ≤ v z ∧ v z ≤ v (z + 1)) ∨ (v (z + 1) ≤ v z ∧ v z ≤ v (z - 1))) →
+      morseImpulseProd v z ≤ 0 ∧ ¬ isMorseImpulse v z) :=
+  morse_rejects_monotone_ramp v z
+
+/-- **Theorem 2.7f (`morse_shields_impulse_spike`)**:
+Isolated 1-sample impulse spikes above a constant local background trigger a strict discrete
+Morse extremum and are recovered at 100% amplitude by the 3-point Laplacian. -/
+theorem morse_shields_impulse_spike (v : ℤ → ℝ) (z : ℤ) (v_bg δ_spike : ℝ)
     (h_left : v (z - 1) = v_bg) (h_right : v (z + 1) = v_bg)
     (h_center : v z = v_bg + δ_spike) (h_nz : δ_spike ≠ 0) :
     morseImpulseProd v z = δ_spike ^ 2 ∧
@@ -505,6 +631,15 @@ theorem caliper_morse_shields_thin_stringer (v : ℤ → ℝ) (z : ℤ) (v_bg δ
     unfold morseImpulseProd deltaMinus deltaPlus; rw [h_left, h_right, h_center]; ring
   refine ⟨h_prod, by unfold isMorseImpulse; rw [h_prod]; positivity, ?_⟩
   unfold laplacian3pt deltaMinus deltaPlus; rw [h_left, h_right, h_center]; ring
+
+/-- Backwards-compatible alias for `morse_shields_impulse_spike`. -/
+theorem caliper_morse_shields_thin_stringer (v : ℤ → ℝ) (z : ℤ) (v_bg δ_spike : ℝ)
+    (h_left : v (z - 1) = v_bg) (h_right : v (z + 1) = v_bg)
+    (h_center : v z = v_bg + δ_spike) (h_nz : δ_spike ≠ 0) :
+    morseImpulseProd v z = δ_spike ^ 2 ∧
+    isMorseImpulse v z ∧
+    laplacian3pt v z = δ_spike :=
+  morse_shields_impulse_spike v z v_bg δ_spike h_left h_right h_center h_nz
 
 /-! ### Theorem 2.8: 3D Ideal MHD / Euler Force Balance Bijection -/
 
@@ -560,7 +695,17 @@ theorem mhd_euler_force_balance_bijection :
 def IsFluxSurfaceConfined {C : ℕ} (B grad_ψ : Fin C → ℝ) : Prop :=
   shellInner B grad_ψ = 0
 
-/-- **Theorem 2.8c (`mhd_flux_surface_confinement_iff`)**:
+/-- **Theorem 2.8c₁ (`mhd_balance_implies_flux_confinement`)**:
+Ideal 3D MHD force balance $\mathbf{J} \times \mathbf{B} = \nabla p$ directly implies magnetic
+flux-surface confinement $\mathbf{B} \cdot \nabla p = 0$. -/
+theorem mhd_balance_implies_flux_confinement (J B grad_p : Fin 3 → ℝ)
+    (h : IsIdealMHDBalance J B grad_p) :
+    IsFluxSurfaceConfined B grad_p := by
+  have h_eq : grad_p = triadOperator leviCivitaHalfTensor J B := funext fun k => (h k).symm
+  rw [h_eq]
+  exact triad_pointwise_orthogonal leviCivitaHalfTensor J B
+
+/-- **Theorem 2.8c₂ (`mhd_flux_surface_confinement_iff`)**:
 Tangent magnetic flux-surface confinement $\mathbf{B} \cdot \nabla\psi = 0$ is equivalent to triad orthogonality. -/
 theorem mhd_flux_surface_confinement_iff {C : ℕ}
     (W : Fin C → Fin C → Fin C → ℝ) (u v grad_ψ : Fin C → ℝ)
@@ -662,12 +807,27 @@ noncomputable def kamDiophantineGap (ι : ℝ) (n m : ℕ) : ℝ := |ι - (n : �
 def IsKAMInterfaceAdmissible (ι M γ ν : ℝ) (n m : ℕ) : Prop :=
   M ^ 2 < 1 ∧ γ / ((m : ℝ) ^ ν) ≤ kamDiophantineGap ι n m
 
-/-- **Theorem 2.9c (`kam_sub_alfvenic_ellipticity_and_gap`)**:
-Sub-Alfvénic Beltrami ellipticity ($1 - M^2 > 0$) and Diophantine non-resonance. -/
+/-- **Theorem 2.9c₁ (`kam_sub_alfvenic_ellipticity_and_gap`)**:
+Sub-Alfvénic Beltrami ellipticity ($1 - M^2 > 0$) and Diophantine non-resonance bound. -/
 theorem kam_sub_alfvenic_ellipticity_and_gap (ι M γ ν : ℝ) (n m : ℕ)
     (h : IsKAMInterfaceAdmissible ι M γ ν n m) :
     0 < 1 - M ^ 2 ∧ γ / ((m : ℝ) ^ ν) ≤ |ι - (n : ℝ) / (m : ℝ)| :=
   ⟨by linarith [h.1], h.2⟩
+
+/-- **Theorem 2.9c₂ (`kam_admissible_implies_nonresonant`)**:
+Under positive Diophantine constant $\gamma > 0$ and poloidal mode number $m > 0$,
+KAM interface admissibility implies strict ellipticity $1 - M^2 > 0$, rotational transform
+irrationality relative to $n/m$ ($\iota \ne n/m$), and non-vanishing resonant divisor $m\iota - n \ne 0$. -/
+theorem kam_admissible_implies_nonresonant (ι M γ ν : ℝ) (n m : ℕ)
+    (h : IsKAMInterfaceAdmissible ι M γ ν n m) (hγ : 0 < γ) (hm : 0 < m) :
+    0 < 1 - M ^ 2 ∧ ι ≠ (n : ℝ) / (m : ℝ) ∧ (m : ℝ) * ι - (n : ℝ) ≠ 0 := by
+  have hm_pos : (0 : ℝ) < (m : ℝ) := Nat.cast_pos.mpr hm
+  have h_lb : 0 < γ / ((m : ℝ) ^ ν) := div_pos hγ (Real.rpow_pos_of_pos hm_pos ν)
+  have h_gap : 0 < |ι - (n : ℝ) / (m : ℝ)| := lt_of_lt_of_le h_lb h.2
+  have h_ne : ι ≠ (n : ℝ) / (m : ℝ) := fun heq => by simp [heq] at h_gap
+  refine ⟨by linarith [h.1], h_ne, fun hmul => h_ne ?_⟩
+  rw [eq_div_iff (ne_of_gt hm_pos)]
+  linarith
 
 /-! ### Theorem 2.10a: Online Rank-2 Lie Generator Update & Cayley Rotor Orthogonality -/
 
@@ -710,18 +870,200 @@ lemma cayleyRotor2_orthonormal (α : ℝ) :
     ∀ j k : Fin 2, (∑ i : Fin 2, cayleyRotor2 α i j * cayleyRotor2 α i k) = if j = k then 1 else 0 :=
   (cayley_rank2_orthogonality α 0).1
 
-/-- Stealth domain-native alias for Theorem 2.10a. -/
+/-- Domain-native alias for 2D Cayley rotor orthogonality (`cayley_rank2_orthogonality`). -/
 theorem cayley_rotor_orthogonality (α : ℝ) (x : Fin 2 → ℝ) :
     (∀ j k : Fin 2, (∑ i : Fin 2, cayleyRotor2 α i j * cayleyRotor2 α i k) = if j = k then 1 else 0) ∧
     (∑ i : Fin 2, (∑ j : Fin 2, cayleyRotor2 α i j * x j) ^ 2) = (∑ i : Fin 2, x i ^ 2) :=
   cayley_rank2_orthogonality α x
 
-/-! ### Theorem 2.10b: SE(2) Contact Sheaf Unilateral Non-Penetration Invariant -/
+/-- Action of the rank-2 skew-symmetric Lie algebra generator
+$\Omega_\alpha = \alpha (u v^\top - v u^\top) \in \mathfrak{so}(n)$ on $x \in \mathbb{R}^n$. -/
+def skewRank2Apply {n : ℕ} (α : ℝ) (u v x : Fin n → ℝ) (i : Fin n) : ℝ :=
+  α * (shellInner v x * u i - shellInner u x * v i)
+
+/-- Matrix-free $O(n)$ Rank-2 Cayley transform vector evaluation
+$y = (I_n - \Omega_\alpha)^{-1}(I_n + \Omega_\alpha) x$ on $\mathbb{R}^n$. -/
+noncomputable def cayleyRank2Vec {n : ℕ} (α : ℝ) (u v x : Fin n → ℝ) (i : Fin n) : ℝ :=
+  let c := (1 - α ^ 2) / (1 + α ^ 2)
+  let s := (2 * α) / (1 + α ^ 2)
+  let xu := shellInner u x
+  let xv := shellInner v x
+  x i + ((c - 1) * xu + s * xv) * u i + (-s * xu + (c - 1) * xv) * v i
+
+/-- Explicit $n \times n$ Rank-2 Cayley rotor matrix
+$R(\alpha, u, v) = I_n + (c - 1)(u u^\top + v v^\top) + s (u v^\top - v u^\top)$. -/
+noncomputable def cayleyRank2Mat {n : ℕ} (α : ℝ) (u v : Fin n → ℝ) (i j : Fin n) : ℝ :=
+  let c := (1 - α ^ 2) / (1 + α ^ 2)
+  let s := (2 * α) / (1 + α ^ 2)
+  (if i = j then 1 else 0) + (c - 1) * (u i * u j + v i * v j) + s * (u i * v j - v i * u j)
+
+/-- Exact $O(n)$ Gram-Schmidt wedge invariance: subtracting the $u$-projection from $v$
+leaves the rank-2 exterior bivector $u \wedge v = u v^\top - v u^\top$ pointwise invariant. -/
+theorem skewWedge_gram_schmidt {n : ℕ} (u v : Fin n → ℝ) (i j : Fin n) :
+    let w : Fin n → ℝ := fun k => v k - shellInner u v * u k
+    u i * v j - v i * u j = u i * w j - w i * u j := by
+  dsimp only; ring
+
+lemma shellInner_add_smul2 {n : ℕ} (w x p q : Fin n → ℝ) (a b : ℝ) :
+    shellInner w (fun k => x k + a * p k + b * q k) =
+      shellInner w x + a * shellInner w p + b * shellInner w q := by
+  unfold shellInner
+  simp only [← Finset.sum_add_distrib, Finset.mul_sum]
+  exact Finset.sum_congr rfl fun k _ => by ring
+
+lemma skewRank2Apply_orth {n : ℕ} (α : ℝ) (u v z : Fin n → ℝ) :
+    shellInner z (skewRank2Apply α u v z) = 0 := by
+  have hu_comm : shellInner z u = shellInner u z :=
+    Finset.sum_congr rfl fun i _ => mul_comm _ _
+  have hv_comm : shellInner z v = shellInner v z :=
+    Finset.sum_congr rfl fun i _ => mul_comm _ _
+  have h_eq : skewRank2Apply α u v z =
+      fun k => (0 : ℝ) + (α * shellInner v z) * u k + (-α * shellInner u z) * v k := by
+    funext k; unfold skewRank2Apply; ring
+  have hz0 : shellInner z (fun _ => (0 : ℝ)) = 0 := by simp [shellInner]
+  rw [h_eq, shellInner_add_smul2, hz0, hu_comm, hv_comm]; ring
+
+lemma cayleyRank2Vec_cayley_eq {n : ℕ} (α : ℝ) (u v x : Fin n → ℝ)
+    (hu : shellEnergy u = 1) (hv : shellEnergy v = 1) (huv : shellInner u v = 0) (i : Fin n) :
+    cayleyRank2Vec α u v x i - skewRank2Apply α u v (cayleyRank2Vec α u v x) i =
+      x i + skewRank2Apply α u v x i := by
+  have hvu : shellInner v u = 0 := by
+    calc shellInner v u = shellInner u v := Finset.sum_congr rfl fun k _ => mul_comm _ _
+      _ = 0 := huv
+  have huy : shellInner u (cayleyRank2Vec α u v x) =
+      ((1 - α ^ 2) / (1 + α ^ 2)) * shellInner u x +
+      ((2 * α) / (1 + α ^ 2)) * shellInner v x := by
+    change shellInner u (fun k => x k +
+      (((1 - α ^ 2) / (1 + α ^ 2) - 1) * shellInner u x + ((2 * α) / (1 + α ^ 2)) * shellInner v x) * u k +
+      (-((2 * α) / (1 + α ^ 2)) * shellInner u x + ((1 - α ^ 2) / (1 + α ^ 2) - 1) * shellInner v x) * v k) = _
+    rw [shellInner_add_smul2, show shellInner u u = shellEnergy u from rfl, hu, huv]; ring
+  have hvy : shellInner v (cayleyRank2Vec α u v x) =
+      -((2 * α) / (1 + α ^ 2)) * shellInner u x +
+      ((1 - α ^ 2) / (1 + α ^ 2)) * shellInner v x := by
+    change shellInner v (fun k => x k +
+      (((1 - α ^ 2) / (1 + α ^ 2) - 1) * shellInner u x + ((2 * α) / (1 + α ^ 2)) * shellInner v x) * u k +
+      (-((2 * α) / (1 + α ^ 2)) * shellInner u x + ((1 - α ^ 2) / (1 + α ^ 2) - 1) * shellInner v x) * v k) = _
+    rw [shellInner_add_smul2, hvu, show shellInner v v = shellEnergy v from rfl, hv]; ring
+  have hd : 1 + α ^ 2 ≠ 0 := by positivity
+  have hc_id : (1 - α ^ 2) / (1 + α ^ 2) - 1 + α * ((2 * α) / (1 + α ^ 2)) = 0 := by
+    apply mul_right_cancel₀ hd
+    calc ((1 - α ^ 2) / (1 + α ^ 2) - 1 + α * ((2 * α) / (1 + α ^ 2))) * (1 + α ^ 2)
+      _ = (1 - α ^ 2) / (1 + α ^ 2) * (1 + α ^ 2) - (1 + α ^ 2) +
+          α * ((2 * α) / (1 + α ^ 2) * (1 + α ^ 2)) := by ring
+      _ = (1 - α ^ 2) - (1 + α ^ 2) + α * (2 * α) := by
+          rw [div_mul_cancel₀ _ hd, div_mul_cancel₀ _ hd]
+      _ = 0 * (1 + α ^ 2) := by ring
+  have hs_id : (2 * α) / (1 + α ^ 2) - α * ((1 - α ^ 2) / (1 + α ^ 2)) = α := by
+    apply mul_right_cancel₀ hd
+    calc ((2 * α) / (1 + α ^ 2) - α * ((1 - α ^ 2) / (1 + α ^ 2))) * (1 + α ^ 2)
+      _ = (2 * α) / (1 + α ^ 2) * (1 + α ^ 2) -
+          α * ((1 - α ^ 2) / (1 + α ^ 2) * (1 + α ^ 2)) := by ring
+      _ = 2 * α - α * (1 - α ^ 2) := by
+          rw [div_mul_cancel₀ _ hd, div_mul_cancel₀ _ hd]
+      _ = α * (1 + α ^ 2) := by ring
+  unfold skewRank2Apply
+  rw [huy, hvy]
+  unfold cayleyRank2Vec
+  dsimp only
+  linear_combination
+    (shellInner u x * u i + shellInner v x * v i) * hc_id +
+    (shellInner v x * u i - shellInner u x * v i) * hs_id
+
+lemma shellInner_add {n : ℕ} (w p q : Fin n → ℝ) :
+    shellInner w (fun k => p k + q k) = shellInner w p + shellInner w q := by
+  simpa using shellInner_add_smul2 w p q 0 1 0
+
+lemma cayleyRank2Vec_preserves_energy {n : ℕ} (α : ℝ) (u v x : Fin n → ℝ)
+    (hu : shellEnergy u = 1) (hv : shellEnergy v = 1) (huv : shellInner u v = 0) :
+    shellEnergy (cayleyRank2Vec α u v x) = shellEnergy x := by
+  let y := cayleyRank2Vec α u v x
+  have h_diff : ∀ i : Fin n, y i - x i = skewRank2Apply α u v (fun k => y k + x k) i := fun i => by
+    have hcay := cayleyRank2Vec_cayley_eq α u v x hu hv huv i
+    unfold skewRank2Apply at hcay ⊢
+    rw [shellInner_add u y x, shellInner_add v y x]; linarith
+  have h_en : shellEnergy y - shellEnergy x =
+      shellInner (fun i => y i + x i) (fun i => y i - x i) := by
+    unfold shellEnergy shellInner; rw [← Finset.sum_sub_distrib]
+    exact Finset.sum_congr rfl fun i _ => by ring
+  have h_orth := skewRank2Apply_orth α u v (fun k => y k + x k)
+  have h_eq : (fun i => y i - x i) = skewRank2Apply α u v (fun k => y k + x k) := funext h_diff
+  linarith [h_en, h_eq ▸ h_orth]
+
+lemma cayleyRank2Mat_mulVec {n : ℕ} (α : ℝ) (u v x : Fin n → ℝ) (i : Fin n) :
+    (∑ j : Fin n, cayleyRank2Mat α u v i j * x j) = cayleyRank2Vec α u v x i := by
+  have h_id : (∑ j : Fin n, (if i = j then (1 : ℝ) else 0) * x j) = x i := by simp
+  have h_split : (∑ j : Fin n, cayleyRank2Mat α u v i j * x j) =
+      (∑ j : Fin n, (if i = j then (1 : ℝ) else 0) * x j) +
+      (((1 - α ^ 2) / (1 + α ^ 2) - 1) * u i - ((2 * α) / (1 + α ^ 2)) * v i) * shellInner u x +
+      (((2 * α) / (1 + α ^ 2)) * u i + ((1 - α ^ 2) / (1 + α ^ 2) - 1) * v i) * shellInner v x := by
+    unfold cayleyRank2Mat shellInner
+    simp only [Finset.mul_sum, ← Finset.sum_add_distrib]
+    exact Finset.sum_congr rfl fun j _ => by ring
+  rw [h_split, h_id]; unfold cayleyRank2Vec; ring
+
+lemma cayleyRank2Vec_preserves_inner {n : ℕ} (α : ℝ) (u v x z : Fin n → ℝ)
+    (hu : shellEnergy u = 1) (hv : shellEnergy v = 1) (huv : shellInner u v = 0) :
+    shellInner (cayleyRank2Vec α u v x) (cayleyRank2Vec α u v z) = shellInner x z := by
+  have h_add : cayleyRank2Vec α u v (fun k => x k + z k) =
+      fun i => cayleyRank2Vec α u v x i + cayleyRank2Vec α u v z i := funext fun i => by
+    unfold cayleyRank2Vec; dsimp only; rw [shellInner_add u x z, shellInner_add v x z]; ring
+  have h_pol : ∀ p q : Fin n → ℝ,
+      shellEnergy (fun i => p i + q i) = shellEnergy p + 2 * shellInner p q + shellEnergy q := by
+    intro p q; unfold shellEnergy shellInner
+    simp only [← Finset.sum_add_distrib, Finset.mul_sum]
+    exact Finset.sum_congr rfl fun i _ => by ring
+  have he_xz := cayleyRank2Vec_preserves_energy α u v (fun k => x k + z k) hu hv huv
+  have he_x := cayleyRank2Vec_preserves_energy α u v x hu hv huv
+  have he_z := cayleyRank2Vec_preserves_energy α u v z hu hv huv
+  rw [h_add, h_pol, h_pol] at he_xz
+  linarith
+
+/-- **Theorem 2.10a₂ (`cayley_rank2_orthogonality_nd`)**:
+For any orthonormal pair $u, v \in \mathbb{R}^n$ ($\|u\|_2^2 = 1$, $\|v\|_2^2 = 1$, $\langle u, v \rangle = 0$)
+and parameter $\alpha \in \mathbb{R}$, the general $n$-dimensional Rank-2 $\mathfrak{so}(n)$ Cayley rotor:
+1. Solves the exact linear Cayley equation $(I_n - \Omega_\alpha) y = (I_n + \Omega_\alpha) x$.
+2. Preserves the exact Euclidean norm $\|R(\alpha, u, v) x\|_2^2 = \|x\|_2^2$.
+3. Matches matrix-vector multiplication $R(\alpha, u, v) x$ and satisfies $n \times n$ column
+   orthonormality $R(\alpha, u, v)^\top R(\alpha, u, v) = I_n$. -/
+theorem cayley_rank2_orthogonality_nd {n : ℕ} (α : ℝ) (u v x : Fin n → ℝ)
+    (hu : shellEnergy u = 1) (hv : shellEnergy v = 1) (huv : shellInner u v = 0) :
+    (∀ i : Fin n,
+      cayleyRank2Vec α u v x i - skewRank2Apply α u v (cayleyRank2Vec α u v x) i =
+        x i + skewRank2Apply α u v x i) ∧
+    shellEnergy (cayleyRank2Vec α u v x) = shellEnergy x ∧
+    ((∀ i : Fin n, (∑ j : Fin n, cayleyRank2Mat α u v i j * x j) = cayleyRank2Vec α u v x i) ∧
+     (∀ j k : Fin n,
+       (∑ i : Fin n, cayleyRank2Mat α u v i j * cayleyRank2Mat α u v i k) =
+         if j = k then 1 else 0)) := by
+  refine ⟨cayleyRank2Vec_cayley_eq α u v x hu hv huv,
+          cayleyRank2Vec_preserves_energy α u v x hu hv huv,
+          cayleyRank2Mat_mulVec α u v x, fun j k => ?_⟩
+  let e : Fin n → Fin n → ℝ := fun m l => if l = m then 1 else 0
+  have h_col : ∀ m i : Fin n, cayleyRank2Mat α u v i m = cayleyRank2Vec α u v (e m) i := by
+    intro m i
+    rw [← cayleyRank2Mat_mulVec α u v (e m) i]
+    simp [e]
+  have h_sum : (∑ i : Fin n, cayleyRank2Mat α u v i j * cayleyRank2Mat α u v i k) =
+      shellInner (cayleyRank2Vec α u v (e j)) (cayleyRank2Vec α u v (e k)) := by
+    unfold shellInner
+    exact Finset.sum_congr rfl fun i _ => by rw [h_col j i, h_col k i]
+  rw [h_sum, cayleyRank2Vec_preserves_inner α u v (e j) (e k) hu hv huv]
+  unfold shellInner
+  simp [e, eq_comm]
+
+/-! ### Theorem 2.10b: SE(2) Contact Sheaf Unilateral Non-Penetration & Moreau Projection -/
 
 def contactNormalCoboundary (nx ny dvx dvy : ℝ) : ℝ := nx * dvx + ny * dvy
 def contactTangentCoboundary (nx ny dvx dvy : ℝ) : ℝ := -ny * dvx + nx * dvy
 
-/-- **Theorem 2.10b (`contact_sheaf_non_penetration_invariant`)**:
+/-- Unilateral Moreau normal-cone velocity projection onto the non-penetrating half-space
+$\{(\Delta v_x, \Delta v_y) \mid n_x \Delta v_x + n_y \Delta v_y \ge 0\}$:
+$$P_{\mathcal{K}}(\Delta v) = \Delta v - \min(0, n_x \Delta v_x + n_y \Delta v_y)\,\mathbf{n}.$$ -/
+def contactUnilateralProject (nx ny dvx dvy : ℝ) : ℝ × ℝ :=
+  let vn_neg := min 0 (contactNormalCoboundary nx ny dvx dvy)
+  (dvx - vn_neg * nx, dvy - vn_neg * ny)
+
+/-- **Theorem 2.10b₁ (`contact_sheaf_non_penetration_invariant`)**:
 For any contact edge with unit normal $\mathbf{n} = (n_x, n_y)$ ($n_x^2 + n_y^2 = 1$):
 1. Relative velocity decomposes orthogonally: $(\Delta v_x)^2 + (\Delta v_y)^2 = (\delta v)_n^2 + (\delta v)_t^2$.
 2. Normal coboundary $(\delta v)_n \ge 0$ guarantees unilateral non-penetration (interpenetration rate $\le 0$).
@@ -744,7 +1086,7 @@ theorem contact_sheaf_non_penetration_invariant (nx ny dvx dvy : ℝ)
   unfold contactNormalCoboundary contactTangentCoboundary
   exact ⟨by linear_combination vn * h_unit, by linear_combination vt * h_unit⟩
 
-/-- Stealth domain-native alias for Theorem 2.10b. -/
+/-- Domain-native alias for `contact_sheaf_non_penetration_invariant`. -/
 theorem contact_sheaf_unilateral_non_penetration (nx ny dvx dvy : ℝ)
     (h_unit : nx ^ 2 + ny ^ 2 = 1) :
     (dvx ^ 2 + dvy ^ 2 =
@@ -759,51 +1101,98 @@ theorem contact_sheaf_unilateral_non_penetration (nx ny dvx dvy : ℝ)
       contactTangentCoboundary nx ny dvx' dvy' = vt) :=
   contact_sheaf_non_penetration_invariant nx ny dvx dvy h_unit
 
-/-! ### Theorem 2.11: Broadcom BCM2712 SRAM Arena Layout Alignment & Boundedness -/
+/-- **Theorem 2.10b₂ (`contact_sheaf_moreau_projection`)**:
+For any unit contact normal $n_x^2 + n_y^2 = 1$, the unilateral Moreau projection
+$p = \mathrm{contactUnilateralProject}(n_x, n_y, \Delta v_x, \Delta v_y)$ enforces:
+1. Unilateral non-penetration: $0 \le (\delta p)_n$.
+2. Exact tangential slip preservation: $(\delta p)_t = (\delta v)_t$.
+3. Inelastic kinetic energy dissipation: $p_x^2 + p_y^2 \le \Delta v_x^2 + \Delta v_y^2$. -/
+theorem contact_sheaf_moreau_projection (nx ny dvx dvy : ℝ)
+    (h_unit : nx ^ 2 + ny ^ 2 = 1) :
+    let p := contactUnilateralProject nx ny dvx dvy
+    0 ≤ contactNormalCoboundary nx ny p.1 p.2 ∧
+    contactTangentCoboundary nx ny p.1 p.2 = contactTangentCoboundary nx ny dvx dvy ∧
+    p.1 ^ 2 + p.2 ^ 2 ≤ dvx ^ 2 + dvy ^ 2 := by
+  dsimp only
+  set vn := contactNormalCoboundary nx ny dvx dvy
+  have hp_n : contactNormalCoboundary nx ny
+      (contactUnilateralProject nx ny dvx dvy).1
+      (contactUnilateralProject nx ny dvx dvy).2 = vn - min 0 vn := by
+    unfold contactUnilateralProject
+    change nx * (dvx - min 0 vn * nx) + ny * (dvy - min 0 vn * ny) = vn - min 0 vn
+    have hvn : nx * dvx + ny * dvy = vn := rfl
+    linear_combination hvn - min 0 vn * h_unit
+  have hp_t : contactTangentCoboundary nx ny
+      (contactUnilateralProject nx ny dvx dvy).1
+      (contactUnilateralProject nx ny dvx dvy).2 = contactTangentCoboundary nx ny dvx dvy := by
+    unfold contactUnilateralProject contactTangentCoboundary; ring
+  refine ⟨by rw [hp_n]; linarith [min_le_right 0 vn], hp_t, ?_⟩
+  have h_orth_p := (contact_sheaf_non_penetration_invariant nx ny
+    (contactUnilateralProject nx ny dvx dvy).1
+    (contactUnilateralProject nx ny dvx dvy).2 h_unit).1
+  have h_orth_v := (contact_sheaf_non_penetration_invariant nx ny dvx dvy h_unit).1
+  rw [h_orth_p, h_orth_v, hp_n, hp_t]
+  rcases le_total 0 vn with hge | hle
+  · rw [min_eq_left hge, sub_zero]
+  · rw [min_eq_right hle, sub_self]; nlinarith [sq_nonneg vn]
 
-/-- Sub-buffer starting byte offsets inside TriadUniversalArena. -/
-def arenaOffsets : Fin 7 → ℕ
-  | 0 => 0        -- 0: Skew Triad tensor & state (0..64KB)
-  | 1 => 65536    -- 1: Cascade 16-step buffer (64KB..128KB)
-  | 2 => 131072   -- 2: SO(16) Cayley Rotor (128KB..192KB)
-  | 3 => 196608   -- 3: Beltrami Morse ring buffer & stack (192KB..720KB)
-  | 4 => 720896   -- 4: SO(6) Kelvin-Mandel stiffness (720KB..786KB)
-  | 5 => 786432   -- 5: SE(2) Contact Sheaf graph (786KB..917KB)
-  | 6 => 917504   -- 6: Working state & telemetry scratch (917KB..1048KB)
+/-! ### Theorem 2.11: Broadcom BCM2712 SRAM Arena 24-Partition Layout & Boundedness -/
 
-/-- Sub-buffer partition byte sizes inside TriadUniversalArena. -/
-def arenaSizes : Fin 7 → ℕ
-  | 0 => 65536
-  | 1 => 65536
-  | 2 => 65536
-  | 3 => 524288
-  | 4 => 65536
-  | 5 => 131072
-  | 6 => 131072
+/-- Exact starting byte offsets of all 24 cache-line-aligned partitions inside `TriadUniversalArena`
+(matching `core::mem::offset_of!` static assertions in `rust/triad_core_rs/src/lib.rs`). -/
+def arenaOffsets (i : Fin 24) : ℕ :=
+  match i.val with
+  | 0 => 0       | 1 => 65536   | 2 => 131072  | 3 => 196608
+  | 4 => 262144  | 5 => 786432  | 6 => 802816  | 7 => 819200
+  | 8 => 835584  | 9 => 851968  | 10 => 868352 | 11 => 884736
+  | 12 => 885760 | 13 => 886784 | 14 => 886848 | 15 => 886912
+  | 16 => 886976 | 17 => 887168 | 18 => 887360 | 19 => 887552
+  | 20 => 890624 | 21 => 894720 | 22 => 894784 | 23 => 894848
+  | _ => 0
 
-/-- Maximum SRAM arena ceiling budget (bytes). -/
+/-- Exact byte sizes of all 24 contiguous partitions inside `TriadUniversalArena`. -/
+def arenaSizes (i : Fin 24) : ℕ :=
+  match i.val with
+  | 0 => 65536   | 1 => 65536   | 2 => 65536   | 3 => 65536
+  | 4 => 524288  | 5 => 16384   | 6 => 16384   | 7 => 16384
+  | 8 => 16384   | 9 => 16384   | 10 => 16384  | 11 => 1024
+  | 12 => 1024   | 13 => 64     | 14 => 64     | 15 => 64
+  | 16 => 192    | 17 => 192    | 18 => 192    | 19 => 3072
+  | 20 => 4096   | 21 => 64     | 22 => 64     | 23 => 64
+  | _ => 0
+
+/-- Exact `core::mem::size_of::<TriadUniversalArena>()` footprint in bytes. -/
+def arenaExactBytes : ℕ := 894912
+
+/-- Maximum SRAM arena ceiling budget (bytes, $\approx 1.2\text{ MB}$). -/
 def arenaTotalBound : ℕ := 1258291
 
-/-- Broadcom BCM2712 Cortex-A76 L3 SRAM cache size (2.0 MB). -/
+/-- Broadcom BCM2712 Cortex-A76 L3 SRAM cache size ($2.0\text{ MB} = 2,097,152\text{ B}$). -/
 def sramL3Ceiling : ℕ := 2097152
 
 /-- **Theorem 2.11 (`sram_arena_layout_verified`)**:
-All sub-buffers inside `TriadUniversalArena` satisfy:
-1. 64-byte cache-line alignment (`offset % 64 == 0`).
-2. Pairwise byte-disjointness (`offset_i + size_i ≤ offset_j` for $i < j$).
-3. Strict memory footprint bound inside $\le 1,258,291\text{ B} < 2.0\text{ MB}$ ($2,097,152\text{ B}$) SRAM. -/
+All 24 partitions inside `TriadUniversalArena` satisfy:
+1. 64-byte cache-line alignment (`arenaOffsets i % 64 = 0`).
+2. Zero-padding contiguous partition packing (`arenaOffsets i + arenaSizes i = arenaOffsets (i + 1)`).
+3. Pairwise byte-disjointness (`arenaOffsets i + arenaSizes i ≤ arenaOffsets j` for $i < j$).
+4. Exact byte footprint $894,912\text{ B} \le 1,258,291\text{ B} < 2,097,152\text{ B}$ ($2.0\text{ MB}$ L3 SRAM). -/
 theorem sram_arena_layout_verified :
-    (∀ i : Fin 7, arenaOffsets i % 64 = 0) ∧
-    (∀ i j : Fin 7, i.val < j.val → arenaOffsets i + arenaSizes i ≤ arenaOffsets j) ∧
-    (arenaOffsets 6 + arenaSizes 6 ≤ arenaTotalBound ∧ arenaTotalBound < sramL3Ceiling) := by
-  refine ⟨fun i => by fin_cases i <;> rfl, fun i j hij => ?_, by decide⟩
-  fin_cases i <;> fin_cases j <;> (try revert hij; decide)
+    (∀ i : Fin 24, arenaOffsets i % 64 = 0) ∧
+    (∀ i : Fin 23, arenaOffsets i.castSucc + arenaSizes i.castSucc = arenaOffsets i.succ) ∧
+    (∀ i j : Fin 24, i.val < j.val → arenaOffsets i + arenaSizes i ≤ arenaOffsets j) ∧
+    (arenaOffsets 23 + arenaSizes 23 = arenaExactBytes ∧
+     arenaExactBytes ≤ arenaTotalBound ∧
+     arenaTotalBound < sramL3Ceiling) := by
+  decide
 
-/-- Stealth domain-native alias for Theorem 2.11. -/
+/-- Domain-native alias for `sram_arena_layout_verified`. -/
 theorem sram_arena_cacheline_disjoint_and_bounded :
-    (∀ i : Fin 7, arenaOffsets i % 64 = 0) ∧
-    (∀ i j : Fin 7, i.val < j.val → arenaOffsets i + arenaSizes i ≤ arenaOffsets j) ∧
-    (arenaOffsets 6 + arenaSizes 6 ≤ arenaTotalBound ∧ arenaTotalBound < sramL3Ceiling) :=
+    (∀ i : Fin 24, arenaOffsets i % 64 = 0) ∧
+    (∀ i : Fin 23, arenaOffsets i.castSucc + arenaSizes i.castSucc = arenaOffsets i.succ) ∧
+    (∀ i j : Fin 24, i.val < j.val → arenaOffsets i + arenaSizes i ≤ arenaOffsets j) ∧
+    (arenaOffsets 23 + arenaSizes 23 = arenaExactBytes ∧
+     arenaExactBytes ≤ arenaTotalBound ∧
+     arenaTotalBound < sramL3Ceiling) :=
   sram_arena_layout_verified
 
 end TriadCore
