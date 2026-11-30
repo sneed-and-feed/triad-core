@@ -44,6 +44,20 @@ fn panic(_info: &core::panic::PanicInfo) -> ! {
     }
 }
 
+#[cfg(all(
+    not(feature = "std"),
+    not(test),
+    not(feature = "external-panic-handler"),
+    not(windows),
+    not(target_arch = "wasm32")
+))]
+#[export_name = "rust_eh_personality"]
+pub extern "C" fn triad_eh_personality() {}
+
+#[cfg(all(not(feature = "std"), not(test), target_vendor = "apple"))]
+#[link(name = "System")]
+extern "C" {}
+
 #[cfg(any(feature = "std", test))]
 extern crate std;
 
@@ -4082,16 +4096,16 @@ mod tests {
         let arena = unsafe { boxed.assume_init() };
 
         // Verify stride-3 SO(3) identity at indices 0, 4, 8 (NOT stride-4 0, 5, 10!)
-        for idx in 0..16 {
+        for (idx, &actual) in arena.stiffness_so3_r.iter().enumerate() {
             let expected = if idx == 0 || idx == 4 || idx == 8 {
                 1.0f32
             } else {
                 0.0f32
             };
             assert_eq!(
-                arena.stiffness_so3_r[idx], expected,
+                actual, expected,
                 "stiffness_so3_r[{}] expected {}, got {}",
-                idx, expected, arena.stiffness_so3_r[idx]
+                idx, expected, actual
             );
         }
 

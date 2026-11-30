@@ -10,16 +10,20 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   gfm-math-audit:
-    name: GFM KaTeX Math Compliance (21 Invariant Rules)
+    name: GFM KaTeX Math Compliance (22 Invariant Rules)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 
@@ -32,7 +36,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Verify TriadCore.lean with lean-action
         uses: leanprover/lean-action@v1
@@ -44,12 +48,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,wasm32-unknown-unknown
+          targets: x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,aarch64-apple-darwin,wasm32-unknown-unknown
           components: clippy
 
       - name: Cache Cargo artifacts
@@ -63,6 +67,7 @@ jobs:
           cargo clippy --manifest-path rust/triad_core_rs/Cargo.toml --no-default-features --release --lib -- -D warnings
           RUSTFLAGS="-C target-feature=+avx2,+fma" cargo clippy --manifest-path rust/triad_core_rs/Cargo.toml --release --lib -- -D warnings
           cargo clippy --manifest-path rust/triad_core_rs/Cargo.toml --target aarch64-unknown-linux-gnu --release --lib -- -D warnings
+          cargo clippy --manifest-path rust/triad_core_rs/Cargo.toml --target aarch64-apple-darwin --release --lib -- -D warnings
           cargo clippy --manifest-path rust/triad_core_rs/Cargo.toml --target wasm32-unknown-unknown --release --lib -- -D warnings
           RUSTFLAGS="-C target-feature=+simd128" cargo clippy --manifest-path rust/triad_core_rs/Cargo.toml --target wasm32-unknown-unknown --release --lib -- -D warnings
 
@@ -91,10 +96,10 @@ jobs:
         python-version: ["3.11", "3.12"]
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python-version }}
 
@@ -133,10 +138,10 @@ jobs:
     needs: [rust-simd-and-c-abi]
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 
