@@ -736,8 +736,8 @@ footer {
     </div>
     <div class="annun-item">
       <div class="annun-dot"></div>
-      <span>LLd MISS RATE:</span>
-      <span class="annun-val" id="val-lld">0.0280%</span>
+      <span>LLd MISS (SIM):</span>
+      <span class="annun-val" id="val-lld" title="50M-reference set-associative LRU cache simulation against BCM2712 geometry (0.02797% exact; not measured on physical Pi 5 hardware)">0.0280%</span>
     </div>
     <div class="annun-item">
       <div class="annun-dot"></div>
@@ -1006,11 +1006,11 @@ footer {
       </div>
     </div>
 
-    <!-- Broadcom BCM2712 Cache Receipt Telemetry (results/bcm2712_cache_receipts.json) -->
+    <!-- Broadcom BCM2712 Cache Simulation Receipt Telemetry (results/bcm2712_cache_receipts.json) -->
     <div class="sidebar-section">
       <div class="section-head">
-        <span>Broadcom BCM2712 Cache Receipt</span>
-        <span class="thm-badge">50M REFS</span>
+        <span>Broadcom BCM2712 Cache Sim</span>
+        <span class="thm-badge" title="50M-reference set-associative LRU cache simulation against BCM2712 geometry (not measured on physical Pi 5 hardware)">50M-REF SIM</span>
       </div>
       <div class="cache-diagram">
         <div class="cache-row">
@@ -2295,12 +2295,14 @@ function exportAuditJSON() {
     ],
     bcm2712_cache_metrics: {
       hardware_target: "Broadcom BCM2712 (Raspberry Pi 5, ARM Cortex-A76)",
+      evaluation_method: "50M-reference set-associative LRU cache simulation against Broadcom BCM2712 geometry (not measured on physical Raspberry Pi 5 hardware)",
       total_references: 50000000,
       l1d_hit_rate_pct: 93.37,
       l2_hit_rate_pct: 72.39,
       l3_hit_rate_pct: 98.47,
       l3_compulsory_cold_misses: 13983,
       lld_miss_rate_pct: 0.0280,
+      lld_miss_rate_exact_pct: 0.02797,
       heap_allocations: 0,
       arena_size_bytes: 894912,
       arena_size_kb: 873.94,

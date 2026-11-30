@@ -3,10 +3,10 @@
 [![CI Matrix](https://github.com/sneed-and-feed/triad-core/actions/workflows/ci.yml/badge.svg)](https://github.com/sneed-and-feed/triad-core/actions/workflows/ci.yml)
 [![Lean 4 Formalization](https://img.shields.io/badge/Lean_4-1%2C198_LOC_%7C_0_sorry-00f0ff.svg?style=flat-square)](formalization/TriadCore.lean)
 [![Rust no_std](https://img.shields.io/badge/Rust-%23!%5Bno__std%5D_Quad--SIMD-b844ff.svg?style=flat-square)](rust/triad_core_rs)
-[![BCM2712 Cache](https://img.shields.io/badge/BCM2712_LLd_Miss-0.0280%25_(%3C0.05%25)-ffb800.svg?style=flat-square)](results/bcm2712_cache_receipts.json)
+[![BCM2712 Cache Sim](https://img.shields.io/badge/BCM2712_Cache_Sim-0.0280%25_LLd_Miss_(%3C0.05%25)-ffb800.svg?style=flat-square)](results/bcm2712_cache_receipts.json)
 [![License](https://img.shields.io/badge/License-CC0--1.0_Public_Domain-lightgrey.svg?style=flat-square)](LICENSE)
 
-`triad-core` is a deterministic, real-time numerical kernel for invariant-preserving Lie-group integration on $\mathbb{S}^{C-1}$, $\mathrm{SO}(16)$, $\mathrm{SO}(6)$, and $\mathrm{SE}(2)$, paired with causal 3-point discrete Morse outlier gating inside `< 874 KB` (`894,912 B` / `873.94 KB`) of 64-byte-aligned static SRAM with `0` dynamic heap allocations and machine-checked Lean 4 proofs (`0 sorry`).
+`triad-core` is a deterministic, real-time numerical kernel for invariant-preserving Lie-group integration on $\mathbb{S}^{C-1}$, $\mathrm{SO}(16)$, $\mathrm{SO}(6)$, and $\mathrm{SE}(2)$, paired with causal 3-point discrete Morse outlier gating inside `< 874 KB` (`894,912 B` / `873.94 KB`, `24` cache-line-aligned partitions) of 64-byte-aligned static SRAM with `0` dynamic heap allocations, a `0.0280%` (`0.02797%` exact) simulated LLd miss rate in a 50M-reference cache simulation against Broadcom BCM2712 geometry (not measured on physical Raspberry Pi 5 hardware), and machine-checked Lean 4 proofs (`0 sorry`).
 
 - **Zero External Dependencies in Core & Studio**: `#![no_std]` Rust (`rust/triad_core_rs`), freestanding ANSI C99/C11 (`include/triad_core.h`), and the single-file offline HTML5 3D Canvas & Telemetry Studio (`studio/triad_core_studio.html`) require zero third-party crates, allocators, or network calls.
 - **`numpy`-Only Python Interface**: `TriadCoreEngine(backend="auto")` dispatches automatically via zero-copy `ctypes` to the compiled Rust SIMD C-ABI shared library (`22.63x` geometric-mean speedup over vectorized NumPy, up to `53.17x`), with a pure-NumPy reference oracle fallback.
@@ -19,7 +19,7 @@
 - [2. Machine-Checked Lean 4 Formalization (Theorems 2.1 to 2.11)](#2-machine-checked-lean-4-formalization-theorems-21-to-211)
 - [3. Mathematical Specification & 25-Symbol C-ABI Surface](#3-mathematical-specification--25-symbol-c-abi-surface)
 - [4. Quad-Target SIMD Dispatch & Precision Guarantees](#4-quad-target-simd-dispatch--precision-guarantees)
-- [5. Broadcom BCM2712 Hardware Cache & Binary Allocator Audit](#5-broadcom-bcm2712-hardware-cache--binary-allocator-audit)
+- [5. Broadcom BCM2712 Cache Simulation & Binary Allocator Audit](#5-broadcom-bcm2712-cache-simulation--binary-allocator-audit)
 - [6. Authentic Benchmarks: Operator Latency & Six-Vertical Equivalence](#6-authentic-benchmarks-operator-latency--six-vertical-equivalence)
 - [7. Zero-Install HTML5 3D Canvas & Telemetry Studio](#7-zero-install-html5-3d-canvas--telemetry-studio)
 - [8. Quickstart Examples (Python, C99/C11, Rust)](#8-quickstart-examples-python-c99c11-rust)
@@ -170,19 +170,19 @@ All 25 `extern "C"` symbols (`17` canonical stepping and lifecycle functions + `
 
 ---
 
-## 5. Broadcom BCM2712 Hardware Cache & Binary Allocator Audit
+## 5. Broadcom BCM2712 Cache Simulation & Binary Allocator Audit
 
-`TriadUniversalArena` is partitioned into **24 contiguous, 64-byte-aligned sub-buffers** (`13,983` cache lines, `894,912 B` = `873.94 KB`), occupying `42.67%` of the `2.0 MB` shared L3 SRAM on the Broadcom BCM2712 SoC (Raspberry Pi 5, quad ARM Cortex-A76 at 2.4 GHz).
+`TriadUniversalArena` is partitioned into **24 contiguous, 64-byte-aligned sub-buffers** (`13,983` cache lines, `894,912 B` = `873.94 KB`), occupying `42.67%` of the `2.0 MB` shared L3 SRAM slice modeled for the Broadcom BCM2712 SoC (Raspberry Pi 5, quad ARM Cortex-A76 at 2.4 GHz).
 
-Running [`scripts/verify_bcm2712_arena.py`](scripts/verify_bcm2712_arena.py) simulates `50,000,000` consecutive operator memory references through a cycle-faithful set-associative cache hierarchy model (`results/bcm2712_cache_receipts.json`):
+Running [`scripts/verify_bcm2712_arena.py`](scripts/verify_bcm2712_arena.py) executes a `50,000,000`-reference set-associative LRU cache simulation against Broadcom BCM2712 Cortex-A76 cache geometry ([`results/bcm2712_cache_receipts.json`](results/bcm2712_cache_receipts.json); analytical trace simulation against BCM2712 geometry, not measured on physical Raspberry Pi 5 hardware):
 
-| Cache Level / Audit Gate | Geometry / Scope | Authentic Measured Result | Target / Bound |
+| Cache Level / Audit Gate | Geometry / Scope | Simulated / Static-Audit Result | Target / Bound |
 | :--- | :--- | :--- | :--- |
 | Static Arena Footprint | `TriadUniversalArena` (`align(64)`) | `894,912 B` (`873.94 KB`, `24` partitions, `13,983` lines) | `<= 1,258,291 B` (Thm 2.11) |
-| L1d Data Cache | `64 KB` (`4-way`, `256` sets, `64 B` line) | `93.37%` hit rate (`46,687,438` hits / `3,312,562` misses) | Working vectors + stack MAD |
-| L2 Private Cache | `512 KB` (`8-way`, `1,024` sets, `64 B` line) | `72.39%` hit rate (`2,398,090` hits / `914,472` misses) | Spatial tiles + tensor slices |
-| L3 Shared LLd Cache | `2.0 MB` (`16-way`, `2,048` sets, `64 B` line) | `98.47%` hit rate (`900,489` hits / `13,983` cold misses, `0` evictions) | `0` capacity/conflict misses |
-| Overall LLd Miss Rate | External LPDDR4X SDRAM traffic | `0.0280%` (`0.02797%` exact across `50,000,000` refs) | `< 0.05%` (**PASS**) |
+| L1d Data Cache (Sim) | `64 KB` (`4-way`, `256` sets, `64 B` line) | `93.37%` simulated hit rate (`46,687,438` hits / `3,312,562` misses) | Working vectors + stack MAD |
+| L2 Private Cache (Sim) | `512 KB` (`8-way`, `1,024` sets, `64 B` line) | `72.39%` simulated hit rate (`2,398,090` hits / `914,472` misses) | Spatial tiles + tensor slices |
+| L3 Shared LLd Cache (Sim) | `2.0 MB` (`16-way`, `2,048` sets, `64 B` line) | `98.47%` simulated hit rate (`900,489` hits / `13,983` cold misses, `0` evictions) | `0` capacity/conflict misses |
+| Simulated Overall LLd Miss Rate | External LPDDR4X traffic (`50M`-ref cache sim) | `0.0280%` (`0.02797%` exact across `50,000,000` simulated refs) | `< 0.05%` (**PASS**) |
 | Binary Symbol & Import Audit | PE (`.dll`), ELF (`.so`), Mach-O (`.dylib`) | `25` C-ABI symbols exported; `0` heap allocator imports | `0` `malloc`/`free`/`__rust_alloc` (**PASS**) |
 
 ---
@@ -346,7 +346,7 @@ triad-core/
 ├── docs/INTEGRATION_GUIDE.md          # Complete C99/C11, #![no_std] Rust & Python FFI manual
 ├── formalization/TriadCore.lean       # Machine-checked Lean 4 formalization (1,198 LOC, 0 sorry)
 ├── results/
-│   ├── bcm2712_cache_receipts.json    # 50M-reference BCM2712 cache & 25-symbol binary audit
+│   ├── bcm2712_cache_receipts.json    # 50M-ref BCM2712 cache simulation & 25-symbol binary audit
 │   └── triad_core_audit_summary.json  # 6-vertical equivalence & 50-trial SIMD microbenchmarks
 ├── rust/triad_core_rs/
 │   ├── Cargo.toml                     # Zero-dependency #![no_std] crate manifest
@@ -354,7 +354,7 @@ triad-core/
 │   └── src/lib.rs                     # 894,912 B static arena & Quad-SIMD operator kernels
 ├── scripts/
 │   ├── audit_gfm_math.py              # 22-rule GitHub-Flavored Markdown & KaTeX math linter
-│   └── verify_bcm2712_arena.py        # Set-associative BCM2712 cache & PE/ELF/Mach-O verifier
+│   └── verify_bcm2712_arena.py        # Set-associative BCM2712 cache simulator & PE/ELF/Mach-O verifier
 ├── studio/triad_core_studio.html      # Offline Zero-Install HTML5 3D Canvas & Telemetry Studio
 ├── tests/test_triad_core.py           # Parameterized Python/Native parity & ABI test suite
 ├── triad_core/

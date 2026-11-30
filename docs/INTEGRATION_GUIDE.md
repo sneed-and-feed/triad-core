@@ -12,7 +12,7 @@ This manual documents how to embed `triad-core` (`v0.1.0`, `CC0-1.0`) into bare-
 - [4. ANSI C99 / C11 / C++17 Integration](#4-ansi-c99--c11--c17-integration)
 - [5. Python Integration (`TriadCoreEngine` & `NativeTriadArena`)](#5-python-integration-triadcoreengine--nativetriadarena)
 - [6. Bare-Metal & Embedded RTOS `#![no_std]` Rust Integration](#6-bare-metal--embedded-rtos-no_std-rust-integration)
-- [7. Broadcom BCM2712 Cache Placement & Static Binary Audit](#7-broadcom-bcm2712-cache-placement--static-binary-audit)
+- [7. Broadcom BCM2712 Cache Simulation & Static Binary Audit](#7-broadcom-bcm2712-cache-simulation--static-binary-audit)
 
 ---
 
@@ -419,11 +419,11 @@ pub unsafe fn global_control_cycle(u: &[f32; 16], v: &mut [f32; 16]) -> Result<f
 
 ---
 
-## 7. Broadcom BCM2712 Cache Placement & Static Binary Audit
+## 7. Broadcom BCM2712 Cache Simulation & Static Binary Audit
 
-On the Broadcom BCM2712 SoC (quad-core ARM Cortex-A76, Raspberry Pi 5), `TriadUniversalArena` maps cleanly onto the three-level on-chip cache hierarchy (`results/bcm2712_cache_receipts.json`):
+Evaluated via a **`50,000,000`-reference set-associative LRU cache simulation** (`scripts/verify_bcm2712_arena.py`, archived in `results/bcm2712_cache_receipts.json`) against Broadcom BCM2712 Cortex-A76 cache geometry (**simulated against BCM2712 cache geometry, not measured on physical Raspberry Pi 5 hardware**), `TriadUniversalArena` maps onto the three-level cache hierarchy as follows:
 
-- **L1d Cache (`64 KB`, 4-way, `64 B` line)**: Retains active `16D`/`64D` state vectors, $6 \times 6$ stiffness matrices, and the 256-sample stack Ciura shell-sort scratch arrays (`93.37%` hit rate across `50,000,000` references: `46,687,438` hits).
-- **L2 Private Cache (`512 KB`, 8-way, `64 B` line)**: Absorbs $128 \times 128$ spatial frame tiles, $16^3$ triad tensors (`16 KB`), and contact graph tables (`72.39%` hit rate: `2,398,090` hits).
-- **L3 Shared LLd Cache (`2.0 MB`, 16-way, `64 B` line)**: Holds the entire `894,912 B` (`873.94 KB`, `42.67%` of L3) static arena with **zero steady-state capacity or conflict evictions** (`98.47%` hit rate: `900,489` hits and exactly `13,983` compulsory first-touch cold misses across all `13,983` cache lines).
-- **Overall LLd Miss Rate**: `0.0280%` (`0.02797%` exact, strictly below the `< 0.05%` real-time threshold), with `0` dynamic allocator symbols imported in compiled PE, ELF, and Mach-O shared libraries.
+- **L1d Cache (`64 KB`, 4-way, `64 B` line)**: Retains active `16D`/`64D` state vectors, $6 \times 6$ stiffness matrices, and the 256-sample stack Ciura shell-sort scratch arrays (`93.37%` simulated hit rate across `50,000,000` references: `46,687,438` hits / `3,312,562` misses).
+- **L2 Private Cache (`512 KB`, 8-way, `64 B` line)**: Absorbs $128 \times 128$ spatial frame tiles, $16^3$ triad tensors (`16 KB`), and contact graph tables (`72.39%` simulated hit rate: `2,398,090` hits / `914,472` misses).
+- **L3 Shared LLd Cache (`2.0 MB`, 16-way, `64 B` line)**: Holds the entire `894,912 B` (`873.94 KB`, `24` partitions, `42.67%` of `2.0 MB` L3) static arena with **zero steady-state capacity or conflict evictions** (`98.47%` simulated hit rate: `900,489` hits and exactly `13,983` compulsory first-touch cold misses across all `13,983` cache lines).
+- **Simulated Overall LLd Miss Rate**: `0.0280%` (`0.02797%` exact across `50,000,000` simulated references, strictly below the `< 0.05%` threshold), with `25` exported C-ABI symbols (`17` canonical + `8` domain-native aliases) and `0` dynamic allocator symbols imported in compiled PE, ELF, and Mach-O shared libraries.
