@@ -129,7 +129,7 @@ class TestPublicExportsAndEnvironment:
         assert expected_exports.issubset(set(triad_core.__all__))
         for sym in triad_core.__all__:
             assert hasattr(triad_core, sym), f"triad_core.__all__ symbol '{sym}' missing on module"
-        assert triad_core.__version__ == "0.1.0"
+        assert triad_core.__version__ == "0.1.1"
         assert triad_core.__license__ == "CC0-1.0"
         assert (REPO_ROOT / "triad_core" / "py.typed").is_file()
 

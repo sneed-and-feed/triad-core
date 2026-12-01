@@ -1,6 +1,6 @@
 # C99/C11, `#![no_std]` Rust & Python FFI Integration Guide
 
-This manual documents how to embed `triad-core` (`v0.1.0`, `CC0-1.0`) into bare-metal firmware, real-time C99/C11/C++17 control loops, WebAssembly modules, and Python/NumPy pipelines.
+This manual documents how to embed `triad-core` (`v0.1.1`, `CC0-1.0`) into bare-metal firmware, real-time C99/C11/C++17 control loops, WebAssembly modules, and Python/NumPy pipelines.
 
 ---
 

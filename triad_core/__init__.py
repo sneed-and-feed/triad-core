@@ -41,7 +41,7 @@ from triad_core.operators import (
     spherical_cascade_integrator,
 )
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 __license__ = "CC0-1.0"
 
 __all__ = [
