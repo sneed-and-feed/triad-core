@@ -380,7 +380,7 @@ triad-core/
   author  = {Cohen, Noah},
   title   = {triad-core: Proof-Carrying Lie-Group \& Discrete Morse SIMD Kernel},
   year    = {2026},
-  version = {0.1.1},
+  version = {0.1.2},
   license = {CC0-1.0},
   url     = {https://github.com/sneed-and-feed/triad-core}
 }

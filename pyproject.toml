@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "triad-core"
-version = "0.1.1"
+version = "0.1.2"
 description = "Proof-carrying Lean 4 + zero-dependency #![no_std] Rust SIMD + C99/Python FFI library unifying six invariant-preserving numerical primitives"
 readme = "README.md"
 authors = [

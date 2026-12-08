@@ -2,8 +2,8 @@ cff-version: 1.2.0
 message: "If you use triad-core in your research or engineering systems, please cite it using the metadata below."
 type: software
 title: "triad-core: Proof-Carrying Lie-Group & Discrete Morse SIMD Kernel"
-version: 0.1.1
-date-released: 2026-11-30
+version: 0.1.2
+date-released: 2026-12-08
 authors:
   - family-names: "Cohen"
     given-names: "Noah"
