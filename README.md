@@ -3,13 +3,14 @@
 [![CI Matrix](https://github.com/sneed-and-feed/triad-core/actions/workflows/ci.yml/badge.svg)](https://github.com/sneed-and-feed/triad-core/actions/workflows/ci.yml)
 [![Lean 4 Formalization](https://img.shields.io/badge/Lean_4-1%2C198_LOC_%7C_0_sorry-00f0ff.svg?style=flat-square)](formalization/TriadCore.lean)
 [![Rust no_std](https://img.shields.io/badge/Rust-%23!%5Bno__std%5D_Quad--SIMD-b844ff.svg?style=flat-square)](rust/triad_core_rs)
+[![Tier 1 Verified](https://img.shields.io/badge/Tier_1-Miri_0_UB_%7C_17_PBT_%7C_8%2F8_Mutants-00c853.svg?style=flat-square)](rust/triad_core_rs/tests/pbt_invariants.rs)
 [![BCM2712 Cache Sim](https://img.shields.io/badge/BCM2712_Cache_Sim-0.0280%25_LLd_Miss_(%3C0.05%25)-ffb800.svg?style=flat-square)](results/bcm2712_cache_receipts.json)
 [![License](https://img.shields.io/badge/License-CC0--1.0_Public_Domain-lightgrey.svg?style=flat-square)](LICENSE)
 
-`triad-core` is a deterministic, real-time numerical kernel for invariant-preserving Lie-group integration on $\mathbb{S}^{C-1}$, $\mathrm{SO}(16)$, $\mathrm{SO}(6)$, and $\mathrm{SE}(2)$, paired with causal 3-point discrete Morse outlier gating inside `< 874 KB` (`894,912 B` / `873.94 KB`, `24` cache-line-aligned partitions) of 64-byte-aligned static SRAM with `0` dynamic heap allocations, a `0.0280%` (`0.02797%` exact) simulated LLd miss rate in a 50M-reference cache simulation against Broadcom BCM2712 geometry (not measured on physical Raspberry Pi 5 hardware), and machine-checked Lean 4 proofs (`0 sorry`).
+`triad-core` is a deterministic, real-time numerical kernel for invariant-preserving Lie-group integration on $\mathbb{S}^{C-1}$, $\mathrm{SO}(16)$, $\mathrm{SO}(6)$, and $\mathrm{SE}(2)$, paired with causal 3-point discrete Morse outlier gating inside `< 874 KB` (`894,912 B` / `873.94 KB`, `24` cache-line-aligned partitions) of 64-byte-aligned static SRAM with `0` dynamic heap allocations, a `0.0280%` (`0.02797%` exact) simulated LLd miss rate in a 50M-reference cache simulation against Broadcom BCM2712 geometry (not measured on physical Raspberry Pi 5 hardware), machine-checked Lean 4 proofs (`0 sorry`), and Tier 1 Rust assurance (`#![forbid(unsafe_code)]` safe core, `17` Lean-theorem PBT invariants, `0` Miri UB, and `8/8` mutation kill rate).
 
-- **Zero External Dependencies in Core & Studio**: `#![no_std]` Rust (`rust/triad_core_rs`), freestanding ANSI C99/C11 (`include/triad_core.h`), and the single-file offline HTML5 3D Canvas & Telemetry Studio (`studio/triad_core_studio.html`) require zero third-party crates, allocators, or network calls.
-- **`numpy`-Only Python Interface**: `TriadCoreEngine(backend="auto")` dispatches automatically via zero-copy `ctypes` to the compiled Rust SIMD C-ABI shared library (`22.63x` geometric-mean speedup over vectorized NumPy, up to `53.17x`), with a pure-NumPy reference oracle fallback.
+- **Zero External Dependencies in Core & Studio**: `#![no_std]` Rust (`rust/triad_core_rs`: `#![forbid(unsafe_code)]` `src/safe_core.rs`, isolated `src/simd.rs`, thin defensive C-ABI shims in `src/lib.rs`), freestanding ANSI C99/C11 (`include/triad_core.h`), and the single-file offline HTML5 3D Canvas & Telemetry Studio (`studio/triad_core_studio.html`) require zero third-party runtime crates, allocators, or network calls.
+- **`numpy`-Only Python Interface**: `TriadCoreEngine(backend="auto")` dispatches automatically via zero-copy `ctypes` to the compiled Rust SIMD C-ABI shared library (`17.16x` geometric-mean speedup over vectorized NumPy, up to `56.00x`), with a pure-NumPy reference oracle fallback.
 
 ---
 
@@ -40,9 +41,9 @@ flowchart TB
         P3["Theorems 2.10a - 2.11: Rank-2 so(n) Cayley Rotor, SE(2) Moreau & 894,912 B SRAM"]
     end
 
-    subgraph L2["2. Zero-Allocation Kernel (rust/triad_core_rs, #![no_std])"]
-        A1["TriadUniversalArena: 894,912 B (24 x 64B-Aligned Partitions, 0 Heap Allocs)"]
-        S1["Quad-Target SIMD: x86_64 CPUID AVX2+FMA / SSE2 | aarch64 NEON+FMA | wasm32 simd128 | Scalar"]
+    subgraph L2["2. Zero-Allocation Tier-1 Kernel (rust/triad_core_rs, #![no_std], Miri 0-UB)"]
+        A1["safe_core.rs (#![forbid(unsafe_code)]) + TriadUniversalArena: 894,912 B (0 Heap Allocs)"]
+        S1["Isolated Quad-Target SIMD (simd.rs): AVX2+FMA / SSE2 | NEON+FMA | wasm32 simd128 | Scalar"]
     end
 
     subgraph L3["3. Polyglot ABI Surface (25 Exported C-ABI Symbols)"]
@@ -193,23 +194,23 @@ All figures below are generated reproducibly by `triad-benchmark` (`triad_core/b
 
 ### Operator Microbenchmarks (`50` Timed Trials After `10` Warmups)
 
-Native `#![no_std]` Rust SIMD C-ABI execution via `ctypes` achieves a **`22.63x` geometric-mean speedup** over vectorized `float64`/`float32` NumPy reference operators:
+Native `#![no_std]` Rust SIMD C-ABI execution via `ctypes` achieves a **`17.16x` geometric-mean speedup** over vectorized `float64`/`float32` NumPy reference operators (up to `56.00x`):
 
 | Operator Kernel | Workload Geometry | Native Rust SIMD Median (`p95`) | Native Throughput | Vectorized NumPy Median (`p95`) | Speedup |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `01_skew_triad_step` | 16D bilinear triad + spherical retraction ($16^3$ `W`) | `5.80 µs` (`9.89 µs`) | `172,460 ops/s` | `98.78 µs` (`162.69 µs`) | `17.04x` |
-| `02_slow_fast_cascade_k16` | 16-step unrolled spherical cascade in $\mathbb{R}^{16}$ ($16^3$ `W`) | `6.00 µs` (`11.36 µs`) | `166,806 ops/s` | `318.44 µs` (`506.09 µs`) | `53.12x` |
-| `03_cayley_rotor_so16_step` | Online Rank-2 $\mathrm{SO}(16)$ Cayley rotor + vector update | `1.73 µs` (`3.79 µs`) | `578,035 ops/s` | `10.41 µs` (`24.90 µs`) | `6.02x` |
-| `04_beltrami_morse_gate_2d` | $128 \times 128$ Sobel curl + washout + 256-sample MAD | `37.80 µs` (`64.87 µs`) | `26,455 ops/s` | `1,119.36 µs` (`1,348.03 µs`) | `29.61x` |
-| `05_kelvin_mandel_so6_rotor_f64` | $\mathrm{SO}(3) \to \mathrm{SO}(6)$ lift + $6 \times 6$ stiffness conjugation (`f64`) | `1.64 µs` (`2.26 µs`) | `610,501 ops/s` | `25.67 µs` (`56.50 µs`) | `15.67x` |
-| `06_contact_sheaf_se2_step` | $\mathrm{SE}(2)$ Moreau contact coboundary (16 nodes, 24 edges) | `3.10 µs` (`5.47 µs`) | `322,581 ops/s` | `164.82 µs` (`303.75 µs`) | `53.17x` |
-| Geometric Mean | All 6 proof-carrying operator families | — | — | — | `22.63x` |
+| `01_skew_triad_step` | 16D bilinear triad + spherical retraction ($16^3$ `W`) | `7.03 µs` (`13.86 µs`) | `142,317 ops/s` | `99.30 µs` (`153.64 µs`) | `14.13x` |
+| `02_slow_fast_cascade_k16` | 16-step unrolled spherical cascade in $\mathbb{R}^{16}$ ($16^3$ `W`) | `8.01 µs` (`13.40 µs`) | `124,883 ops/s` | `404.12 µs` (`708.65 µs`) | `50.47x` |
+| `03_cayley_rotor_so16_step` | Online Rank-2 $\mathrm{SO}(16)$ Cayley rotor + vector update | `2.07 µs` (`3.53 µs`) | `483,793 ops/s` | `11.97 µs` (`21.27 µs`) | `5.79x` |
+| `04_beltrami_morse_gate_2d` | $128 \times 128$ Sobel curl + washout + 256-sample MAD | `80.67 µs` (`123.21 µs`) | `12,397 ops/s` | `1,096.92 µs` (`1,601.10 µs`) | `13.60x` |
+| `05_kelvin_mandel_so6_rotor_f64` | $\mathrm{SO}(3) \to \mathrm{SO}(6)$ lift + $6 \times 6$ stiffness conjugation (`f64`) | `3.03 µs` (`4.71 µs`) | `329,924 ops/s` | `24.60 µs` (`46.82 µs`) | `8.12x` |
+| `06_contact_sheaf_se2_step` | $\mathrm{SE}(2)$ Moreau contact coboundary (16 nodes, 24 edges) | `2.82 µs` (`4.32 µs`) | `355,161 ops/s` | `157.66 µs` (`273.95 µs`) | `56.00x` |
+| Geometric Mean | All 6 proof-carrying operator families | — | — | — | `17.16x` |
 
 ### Six-Vertical Functional Equivalence Suite (`20 dB` SNR Blind Noise + `15%` Glints)
 
 | Vertical ID | Engineering Workload | Authentic Native Kernel Metrics | Status |
 | :--- | :--- | :--- | :--- |
-| `01_eoir_optical_tracking` | EO/IR optical tracking under blind noise & glints | `0` track-ID swaps, `1,521 / 1,521` (`100%`) glints quarantined, `168,325.8 FPS` | PASS |
+| `01_eoir_optical_tracking` | EO/IR optical tracking under blind noise & glints | `0` track-ID swaps, `1,521 / 1,521` (`100%`) glints quarantined, `142,473.1 FPS` | PASS |
 | `02_se2_robotic_contact_csp` | $\mathrm{SE}(2)$ rigid contact sheaf & online $\mathfrak{so}(16)$ Cayley rotor | `0.0` normal penetration (`3.35e-07` angled `f32`), `5.10e-07` slip error, `0.0` Cayley drift | PASS |
 | `03_lob_microstructure_spoofing` | Level-3 limit order book quote-stuffing & tie-breaking | `7,500 / 7,500` (`100%`) flicker bursts suppressed, `0` false positives / `42,500` clean ticks | PASS |
 | `04_anisotropic_so6_michell_ebe` | Anisotropic $\mathrm{SO}(6)$ Kelvin-Mandel rotor & checkerboard filter | `2.84e-14` `f64` trace residual (`<= 1.14e-13` bound), `100%` checkerboard suppression | PASS |
@@ -321,9 +322,11 @@ Run every verification gate locally from a clean checkout:
 # 1. Machine-checked Lean 4 proofs (Theorems 2.1 - 2.11, 0 sorry)
 cd formalization && lake exe cache get && lake build && cd ..
 
-# 2. Rust Quad-SIMD release build, unit tests & freestanding WASM32 check
+# 2. Rust Quad-SIMD release build, unit + theorem PBT tests (14 lib + 17 PBT), Miri 0-UB & WASM32 check
 cargo test --manifest-path rust/triad_core_rs/Cargo.toml --release
-cargo build --manifest-path rust/triad_core_rs/Cargo.toml --release
+cargo +nightly miri test --manifest-path rust/triad_core_rs/Cargo.toml --lib
+cargo +nightly miri test --manifest-path rust/triad_core_rs/Cargo.toml --test pbt_invariants
+cargo build --manifest-path rust/triad_core_rs/Cargo.toml --no-default-features --release
 cargo check --manifest-path rust/triad_core_rs/Cargo.toml --target wasm32-unknown-unknown --no-default-features
 
 # 3. Editable Python install & strict native C-ABI parity test suite (24 tests)
@@ -349,9 +352,12 @@ triad-core/
 │   ├── bcm2712_cache_receipts.json    # 50M-ref BCM2712 cache simulation & 25-symbol binary audit
 │   └── triad_core_audit_summary.json  # 6-vertical equivalence & 50-trial SIMD microbenchmarks
 ├── rust/triad_core_rs/
-│   ├── Cargo.toml                     # Zero-dependency #![no_std] crate manifest
+│   ├── Cargo.toml                     # Zero-runtime-dependency #![no_std] crate manifest
 │   ├── include/triad_core.h           # Freestanding ANSI C99/C11/C++17 header (25 symbols)
-│   └── src/lib.rs                     # 894,912 B static arena & Quad-SIMD operator kernels
+│   ├── src/lib.rs                     # 894,912 B static arena & hardened 25-symbol C-ABI shell
+│   ├── src/safe_core.rs               # #![forbid(unsafe_code)] pure safe-Rust operator core
+│   ├── src/simd.rs                    # Isolated Quad-SIMD leaf kernels (AVX2/SSE2/NEON/WASM128)
+│   └── tests/pbt_invariants.rs        # 17 Lean-theorem (2.1–2.11) & C-ABI property tests (Miri 0-UB)
 ├── scripts/
 │   ├── audit_gfm_math.py              # 22-rule GitHub-Flavored Markdown & KaTeX math linter
 │   └── verify_bcm2712_arena.py        # Set-associative BCM2712 cache simulator & PE/ELF/Mach-O verifier
