@@ -999,3 +999,108 @@ pub(crate) fn continuity_clutter_span(
         i += 1;
     }
 }
+
+// ============================================================================
+// Bridge 2: Quad-SIMD 32D Cayley-Dickson Pathion Q8.8 Bilinear Accumulator
+// ============================================================================
+
+#[cfg(all(target_arch = "x86_64", not(miri)))]
+#[target_feature(enable = "avx2")]
+unsafe fn pathion_q88_accum_avx2(
+    a: &[i16; 32],
+    b: &[i16; 32],
+    signs: &[[i32; 32]; 32],
+) -> [i64; 32] {
+    use core::arch::x86_64::*;
+
+    #[repr(C, align(32))]
+    struct Perm8([[i32; 8]; 8]);
+    static PERM8: Perm8 = Perm8([
+        [0, 1, 2, 3, 4, 5, 6, 7],
+        [1, 0, 3, 2, 5, 4, 7, 6],
+        [2, 3, 0, 1, 6, 7, 4, 5],
+        [3, 2, 1, 0, 7, 6, 5, 4],
+        [4, 5, 6, 7, 0, 1, 2, 3],
+        [5, 4, 7, 6, 1, 0, 3, 2],
+        [6, 7, 4, 5, 2, 3, 0, 1],
+        [7, 6, 5, 4, 3, 2, 1, 0],
+    ]);
+
+    let b_ptr = b.as_ptr() as *const __m128i;
+    let b_chunks = [
+        _mm256_cvtepi16_epi32(_mm_loadu_si128(b_ptr)),
+        _mm256_cvtepi16_epi32(_mm_loadu_si128(b_ptr.add(1))),
+        _mm256_cvtepi16_epi32(_mm_loadu_si128(b_ptr.add(2))),
+        _mm256_cvtepi16_epi32(_mm_loadu_si128(b_ptr.add(3))),
+    ];
+
+    let mut acc = [_mm256_setzero_si256(); 8];
+
+    for i in 0..32usize {
+        let ai = a[i] as i32;
+        if ai == 0 {
+            continue;
+        }
+        let va = _mm256_set1_epi32(ai);
+        let lane_xor = i & 7;
+        let chunk_xor = i >> 3;
+        let perm_idx = _mm256_load_si256(PERM8.0[lane_xor].as_ptr() as *const __m256i);
+        let sign_row = signs[i].as_ptr();
+
+        for c in 0..4usize {
+            let src = b_chunks[c ^ chunk_xor];
+            let b_perm = if lane_xor == 0 {
+                src
+            } else {
+                _mm256_permutevar8x32_epi32(src, perm_idx)
+            };
+            let s_vec = _mm256_loadu_si256(sign_row.add(c * 8) as *const __m256i);
+            let b_signed = _mm256_sign_epi32(b_perm, s_vec);
+            let prod = _mm256_mullo_epi32(va, b_signed);
+
+            let lo128 = _mm256_castsi256_si128(prod);
+            let hi128 = _mm256_extracti128_si256(prod, 1);
+            acc[c * 2] = _mm256_add_epi64(acc[c * 2], _mm256_cvtepi32_epi64(lo128));
+            acc[c * 2 + 1] = _mm256_add_epi64(acc[c * 2 + 1], _mm256_cvtepi32_epi64(hi128));
+        }
+    }
+
+    let mut out = [0i64; 32];
+    let out_ptr = out.as_mut_ptr() as *mut __m256i;
+    for k in 0..8usize {
+        _mm256_storeu_si256(out_ptr.add(k), acc[k]);
+    }
+    out
+}
+
+/// Exact overflow-free `i64` bilinear accumulation for 32D Cayley-Dickson Pathion `Q8.8`
+/// multiplication (`acc[k] = sum_i a[i] * signs[i][k] * b[i ^ k]`), dispatching to AVX2
+/// on supported `x86_64` CPUs and portable exact scalar elsewhere (bit-identical everywhere).
+#[inline]
+pub(crate) fn pathion_q88_accum_i64(
+    a: &[i16; 32],
+    b: &[i16; 32],
+    signs: &[[i32; 32]; 32],
+) -> [i64; 32] {
+    #[cfg(all(target_arch = "x86_64", not(miri)))]
+    {
+        if has_avx2_fma() {
+            // SAFETY: Fixed-size `[i16; 32]` & `[[i32; 32]; 32]` references and AVX2 verified.
+            return unsafe { pathion_q88_accum_avx2(a, b, signs) };
+        }
+    }
+
+    let mut acc = [0i64; 32];
+    for i in 0..32usize {
+        let ai = a[i] as i64;
+        if ai == 0 {
+            continue;
+        }
+        let srow = &signs[i];
+        for k in 0..32usize {
+            let bj = b[i ^ k] as i64;
+            acc[k] += ai * (srow[k] as i64) * bj;
+        }
+    }
+    acc
+}

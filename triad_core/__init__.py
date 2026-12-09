@@ -7,13 +7,19 @@ from __future__ import annotations
 
 from triad_core._native import (
     NativeTriadArena,
+    PathionQ88,
     TriadContactEdge,
     TriadContactNode,
     TriadMorseState,
     TriadTelemetry,
     TriadUniversalArena,
+    inv_normal_cdf_f32,
+    inv_normal_cdf_f64,
     is_native_available,
     load_native_library,
+    morse_gate_step_1d_batch,
+    pathion_q88_batch_mul,
+    pathion_q88_mul,
     verify_native_parity,
 )
 from triad_core.operators import (
@@ -57,6 +63,12 @@ __all__ = [
     "TriadMorseState",
     "TriadTelemetry",
     "TriadUniversalArena",
+    "PathionQ88",
+    "inv_normal_cdf_f32",
+    "inv_normal_cdf_f64",
+    "morse_gate_step_1d_batch",
+    "pathion_q88_mul",
+    "pathion_q88_batch_mul",
     "skew_triad_operator",
     "skew_triad_step",
     "so_skew_tiebreaker",

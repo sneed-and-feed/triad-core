@@ -165,7 +165,7 @@ def _extract_c_header_prototypes(header_text: str) -> Dict[str, int]:
     clean = re.sub(r"TRIAD_STATIC_ASSERT\s*\(.*?\)\s*;", "", clean, flags=re.DOTALL)
 
     proto_pat = re.compile(
-        r"(?:(?:int32_t|float|size_t|void)\s+|TriadUniversalArena\s*\*\s*)([A-Za-z0-9_]+)\s*\((.*?)\)\s*;",
+        r"(?:(?:int32_t|float|double|size_t|void)\s+|TriadUniversalArena\s*\*\s*)([A-Za-z0-9_]+)\s*\((.*?)\)\s*;",
         re.DOTALL,
     )
     out: Dict[str, int] = {}
@@ -212,7 +212,7 @@ class TestCrossLayerCAbiAndStudioParity:
         studio_header = studio_match.group(1).replace("\\\\", "\\")
         studio_syms = _extract_c_header_prototypes(studio_header)
 
-        assert len(rust_syms) == 25, f"Expected 25 Rust C-ABI symbols, got {len(rust_syms)}: {sorted(rust_syms)}"
+        assert len(rust_syms) == 34, f"Expected 34 Rust C-ABI symbols (25 core + 9 Bridge 2/arena), got {len(rust_syms)}: {sorted(rust_syms)}"
         assert c_syms == rust_syms, f"triad_core.h mismatch vs lib.rs: {c_syms} vs {rust_syms}"
         assert py_syms == rust_syms, f"_native.py C_ABI_SIGNATURES mismatch vs lib.rs: {py_syms} vs {rust_syms}"
         assert studio_syms == rust_syms, f"Studio exportCHeader() mismatch vs lib.rs: {studio_syms} vs {rust_syms}"
@@ -582,6 +582,82 @@ class TestNativeFfiDeepParityAndValidation:
         assert np.max(np.abs(nat_sal - py_res["salience"])) <= 1e-7
         assert abs(nat_mad - py_res["mad_floor"]) <= 1e-7
         assert np.array_equal(nat_spikes, py_res["spike_mask"])
+
+    @pytest.mark.skipif(not NATIVE_AVAILABLE, reason="Native library triad_core_rs not compiled")
+    def test_bridge2_inv_normal_cdf_morse_batch_arena_lock_and_pathion_q88(self):
+        import statistics
+        import time
+
+        nd = statistics.NormalDist()
+        for p in (0.01, 0.10, 0.50, 0.75, 0.90, 0.92, 0.95, 0.99):
+            exact = nd.inv_cdf(p)
+            assert abs(_native.inv_normal_cdf_f64(p) - exact) < 1e-8
+            assert abs(_native.inv_normal_cdf_f32(p) - exact) < 1e-5
+
+        # Batched 1D Morse gate parity with scalar stepping
+        rng = np.random.default_rng(2026)
+        obs = rng.normal(0.0, 0.02, size=512).astype(np.float32)
+        obs[100] = 5.0  # 1-sample glint
+        obs[300:] += 4.0  # sustained step maneuver
+        dts = np.full(512, 4_166_667, dtype=np.uint64)
+
+        st_single = TriadMorseState(variance=0.05**2, chi2_threshold=25.0, tau_ref_ns=1_000_000_000)
+        st_batch = TriadMorseState(variance=0.05**2, chi2_threshold=25.0, tau_ref_ns=1_000_000_000)
+        codes_single = np.array(
+            [_native.morse_gate_step_1d(st_single, float(obs[i]), delta_t_ns=int(dts[i])) for i in range(len(obs))],
+            dtype=np.int32,
+        )
+        codes_batch = _native.morse_gate_step_1d_batch(st_batch, obs, delta_t_ns=dts)
+        np.testing.assert_array_equal(codes_batch, codes_single)
+        assert st_batch.total_glints == st_single.total_glints == 1
+        assert st_batch.total_steps == st_single.total_steps == 1
+
+        # Exclusive atomic global arena lock prevents concurrent unsynchronized access
+        with NativeTriadArena(use_global=True, lock_global=True) as locked_arena:
+            assert locked_arena.address % 64 == 0
+            with pytest.raises(RuntimeError, match="locked"):
+                NativeTriadArena(use_global=True, lock_global=True)
+        # Re-acquiring succeeds after context exit unlocks it
+        with NativeTriadArena(use_global=True, lock_global=True) as relocked:
+            assert relocked.address % 64 == 0
+
+        # PathionQ88 textbook recursive Cayley-Dickson reference in pure Python
+        def cd_mul_rec(x: List[int], y: List[int]) -> List[int]:
+            n = len(x)
+            if n == 1:
+                return [x[0] * y[0]]
+            h = n // 2
+            a, b = x[:h], x[h:]
+            c, d = y[:h], y[h:]
+            conj_c = [c[0]] + [-v for v in c[1:]]
+            conj_d = [d[0]] + [-v for v in d[1:]]
+            ac = cd_mul_rec(a, c)
+            db = cd_mul_rec(conj_d, b)
+            da = cd_mul_rec(d, a)
+            bc = cd_mul_rec(b, conj_c)
+            return [ac[i] - db[i] for i in range(h)] + [da[i] + bc[i] for i in range(h)]
+
+        a_batch = rng.integers(-600, 601, size=(64, 32), dtype=np.int16)
+        b_batch = rng.integers(-600, 601, size=(64, 32), dtype=np.int16)
+        out_sat = _native.pathion_q88_batch_mul(a_batch, b_batch, wrapping=False)
+        out_wrap = _native.pathion_q88_batch_mul(a_batch, b_batch, wrapping=True)
+        assert out_sat.shape == (64, 32) and out_sat.dtype == np.int16
+
+        for idx in range(8):
+            rec = cd_mul_rec(a_batch[idx].tolist(), b_batch[idx].tolist())
+            exp_sat = np.array([max(-32768, min(32767, v >> 8)) for v in rec], dtype=np.int16)
+            exp_wrap = np.array([((v >> 8) + 32768) % 65536 - 32768 for v in rec], dtype=np.int16)
+            np.testing.assert_array_equal(out_sat[idx], exp_sat)
+            np.testing.assert_array_equal(out_wrap[idx], exp_wrap)
+            np.testing.assert_array_equal(_native.pathion_q88_mul(a_batch[idx], b_batch[idx]), exp_sat)
+
+        # Quick throughput check on 10,000 batched Pathion multiplies (ns/op)
+        a_bench = rng.integers(-512, 513, size=(10_000, 32), dtype=np.int16)
+        b_bench = rng.integers(-512, 513, size=(10_000, 32), dtype=np.int16)
+        t0 = time.perf_counter()
+        _ = _native.pathion_q88_batch_mul(a_bench, b_bench)
+        elapsed_ns = (time.perf_counter() - t0) * 1e9 / 10_000.0
+        assert elapsed_ns < 50_000.0, f"PathionQ88 batch mul unexpectedly slow: {elapsed_ns:.1f} ns/op"
 
 
 # ==============================================================================

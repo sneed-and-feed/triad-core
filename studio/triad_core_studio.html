@@ -2417,6 +2417,19 @@ extern "C" {
 #define TRIAD_EDGE_CONTAINER_NESTING 1
 #define TRIAD_EDGE_PEG_DOCKING 2
 
+/* PathionQ88 (32D Cayley-Dickson Q8.8) Constants */
+#define TRIAD_PATHION_DIM 32
+#define TRIAD_PATHION_Q88_ONE 256
+#define TRIAD_PATHION_Q88_SATURATING 0
+#define TRIAD_PATHION_Q88_WRAPPING 1
+
+/** 64-byte L1-aligned 32D Cayley-Dickson Pathion in Q8.8 fixed-point (i16x32). */
+typedef struct TRIAD_STRUCT_ALIGN64 PathionQ88 {
+    TRIAD_MEMBER_ALIGN64 int16_t lanes[TRIAD_PATHION_DIM];
+} PathionQ88;
+
+TRIAD_STATIC_ASSERT(sizeof(PathionQ88) == 64, "PathionQ88 size must be 64 bytes");
+
 /** Contact Node definition (48 bytes). */
 typedef struct TriadContactNode {
     uint32_t id;
@@ -2900,6 +2913,78 @@ TriadUniversalArena *triad_arena_global(void);
  * @brief Domain-native alias for triad_arena_global().
  */
 TriadUniversalArena *triad_universal_arena_global(void);
+
+/**
+ * @brief Returns required byte alignment of TriadUniversalArena (64 bytes).
+ */
+size_t triad_arena_align_bytes(void);
+
+/**
+ * @brief Checked caller-owned arena initializer validating pointer, 64B alignment, and capacity.
+ * @return 0 on success, -1 on null, misalignment, or insufficient capacity_bytes.
+ */
+int32_t triad_arena_init_checked(
+    TriadUniversalArena *arena,
+    size_t capacity_bytes
+);
+
+/**
+ * @brief Non-blocking atomic lock for exclusive multi-threaded checkout of GLOBAL_ARENA.
+ * @return Pointer to GLOBAL_ARENA on success, or NULL if already held by another thread.
+ */
+TriadUniversalArena *triad_arena_global_try_lock(void);
+
+/**
+ * @brief Releases the atomic lock acquired via triad_arena_global_try_lock().
+ * @return 0 on success, -1 if @p arena is NULL, mismatched, or not locked.
+ */
+int32_t triad_arena_global_unlock(TriadUniversalArena *arena);
+
+/* ========================================================================= */
+/* Bridge 2 Exports: Acklam Phi^{-1}, Batched 1D Morse & PathionQ88 SIMD     */
+/* ========================================================================= */
+
+/**
+ * @brief Evaluates Peter Acklam's inverse standard normal CDF Phi^{-1}(p) in float32.
+ */
+float triad_inv_normal_cdf_f32(float p);
+
+/**
+ * @brief Evaluates Peter Acklam's inverse standard normal CDF Phi^{-1}(p) in float64 (< 1.15e-9 rel err).
+ */
+double triad_inv_normal_cdf_f64(double p);
+
+/**
+ * @brief Batched 1D 3-point discrete Morse innovation gate stepping across @p count observations.
+ */
+int32_t triad_morse_gate_step_1d_batch_f32(
+    TriadMorseState *gate,
+    const float *observations,
+    const uint64_t *delta_t_ns,
+    size_t count,
+    int32_t *out_codes
+);
+
+/**
+ * @brief Multiplies two 64B-aligned 32D Cayley-Dickson Pathions in signed Q8.8 fixed-point.
+ */
+int32_t pathion_q88_mul(
+    const PathionQ88 *a,
+    const PathionQ88 *b,
+    uint32_t mode,
+    PathionQ88 *out
+);
+
+/**
+ * @brief Batch-multiplies @p count pairs of 64B-aligned 32D Cayley-Dickson Pathions (Q8.8).
+ */
+int32_t pathion_q88_batch_mul(
+    const PathionQ88 *a_arr,
+    const PathionQ88 *b_arr,
+    size_t count,
+    uint32_t mode,
+    PathionQ88 *out_arr
+);
 
 #ifdef __cplusplus
 }

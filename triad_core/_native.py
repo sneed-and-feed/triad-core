@@ -44,10 +44,23 @@ TRIAD_EDGE_UNILATERAL = 0
 TRIAD_EDGE_CONTAINER_NESTING = 1
 TRIAD_EDGE_PEG_DOCKING = 2
 
+TRIAD_PATHION_DIM = 32
+TRIAD_PATHION_Q88_ONE = 256
+TRIAD_PATHION_Q88_SATURATING = 0
+TRIAD_PATHION_Q88_WRAPPING = 1
+
 
 # =============================================================================
 # C-ABI ctypes Structures
 # =============================================================================
+
+
+class PathionQ88(ctypes.Structure):
+    """C-ABI representation of a 64-byte L1-aligned 32D Cayley-Dickson Pathion (Q8.8 i16x32)."""
+
+    _fields_ = [
+        ("lanes", ctypes.c_int16 * TRIAD_PATHION_DIM),
+    ]
 
 
 class TriadContactNode(ctypes.Structure):
@@ -282,10 +295,13 @@ def _find_shared_library() -> str:
 _C_FLOAT_P = ctypes.POINTER(ctypes.c_float)
 _C_DOUBLE_P = ctypes.POINTER(ctypes.c_double)
 _C_UINT8_P = ctypes.POINTER(ctypes.c_uint8)
+_C_INT32_P = ctypes.POINTER(ctypes.c_int32)
+_C_UINT64_P = ctypes.POINTER(ctypes.c_uint64)
 _C_NODE_P = ctypes.POINTER(TriadContactNode)
 _C_EDGE_P = ctypes.POINTER(TriadContactEdge)
 _C_MORSE_P = ctypes.POINTER(TriadMorseState)
 _C_ARENA_P = ctypes.POINTER(TriadUniversalArena)
+_C_PATHION_P = ctypes.POINTER(PathionQ88)
 
 C_ABI_SIGNATURES: Dict[str, Tuple[Any, List[Any]]] = {
     # Operator 1: Skew Triad Step (2 symbols)
@@ -408,13 +424,32 @@ C_ABI_SIGNATURES: Dict[str, Tuple[Any, List[Any]]] = {
         ctypes.c_int32,
         [_C_FLOAT_P, _C_FLOAT_P, _C_UINT8_P, _C_UINT8_P, ctypes.c_size_t, ctypes.c_float],
     ),
-    # Arena Lifecycle & Accessors (6 symbols)
+    # Arena Lifecycle & Accessors (10 symbols: 6 core + 4 checked/synchronized)
     "triad_arena_size_bytes": (ctypes.c_size_t, []),
     "triad_arena_init": (None, [_C_ARENA_P]),
     "triad_arena_reset": (None, [_C_ARENA_P]),
     "triad_arena_step": (None, [_C_ARENA_P]),
     "triad_arena_global": (_C_ARENA_P, []),
     "triad_universal_arena_global": (_C_ARENA_P, []),
+    "triad_arena_align_bytes": (ctypes.c_size_t, []),
+    "triad_arena_init_checked": (ctypes.c_int32, [_C_ARENA_P, ctypes.c_size_t]),
+    "triad_arena_global_try_lock": (_C_ARENA_P, []),
+    "triad_arena_global_unlock": (ctypes.c_int32, [_C_ARENA_P]),
+    # Bridge 2 Exports: Acklam Phi^{-1}, Batched 1D Morse & PathionQ88 SIMD (5 symbols)
+    "triad_inv_normal_cdf_f32": (ctypes.c_float, [ctypes.c_float]),
+    "triad_inv_normal_cdf_f64": (ctypes.c_double, [ctypes.c_double]),
+    "triad_morse_gate_step_1d_batch_f32": (
+        ctypes.c_int32,
+        [_C_MORSE_P, _C_FLOAT_P, _C_UINT64_P, ctypes.c_size_t, _C_INT32_P],
+    ),
+    "pathion_q88_mul": (
+        ctypes.c_int32,
+        [_C_PATHION_P, _C_PATHION_P, ctypes.c_uint32, _C_PATHION_P],
+    ),
+    "pathion_q88_batch_mul": (
+        ctypes.c_int32,
+        [_C_PATHION_P, _C_PATHION_P, ctypes.c_size_t, ctypes.c_uint32, _C_PATHION_P],
+    ),
 }
 
 
@@ -1090,6 +1125,178 @@ def morse_gate_step_1d(
     return int(rc)
 
 
+def inv_normal_cdf_f32(p: float) -> float:
+    """Evaluate Peter Acklam's inverse standard normal CDF ``Phi^{-1}(p)`` in ``float32``."""
+    pf = _require_finite_scalar(p, "p")
+    lib = load_native_library()
+    return float(lib.triad_inv_normal_cdf_f32(ctypes.c_float(pf)))
+
+
+def inv_normal_cdf_f64(p: float) -> float:
+    """Evaluate Peter Acklam's inverse standard normal CDF ``Phi^{-1}(p)`` in ``float64`` (< 1.15e-9 rel err)."""
+    pf = _require_finite_scalar(p, "p")
+    lib = load_native_library()
+    return float(lib.triad_inv_normal_cdf_f64(ctypes.c_double(pf)))
+
+
+def morse_gate_step_1d_batch(
+    state: Union[TriadMorseState, Dict[str, Any]],
+    observations: Any,
+    base_sigma: float = 0.05,
+    delta_t_ns: Optional[Any] = None,
+) -> np.ndarray:
+    """Batched 1D 3-point discrete Morse innovation gate stepping across an array of observations."""
+    sigma_f = _require_finite_scalar(base_sigma, "base_sigma")
+    if sigma_f <= 0.0:
+        raise ValueError(f"base_sigma must be > 0 (got {base_sigma})")
+    obs_c = _require_1d_f32(observations, "observations", min_len=0)
+    n = obs_c.shape[0]
+
+    dt_ptr = None
+    dt_c: Optional[np.ndarray] = None
+    if delta_t_ns is not None:
+        dt_arr = np.asarray(delta_t_ns, dtype=np.uint64)
+        if dt_arr.ndim != 1 or dt_arr.shape[0] != n:
+            raise ValueError(f"delta_t_ns must be 1D of length {n}, got shape {dt_arr.shape}")
+        dt_c = np.ascontiguousarray(dt_arr, dtype=np.uint64)
+        dt_ptr = dt_c.ctypes.data_as(_C_UINT64_P)
+
+    lib = load_native_library()
+    if isinstance(state, TriadMorseState):
+        c_state = state
+        sync_dict = None
+    elif isinstance(state, dict):
+        c_state = TriadMorseState(
+            v_curr=float(state.get("v_curr", 0.0)),
+            v_prev1=float(state.get("v_prev1", 0.0)),
+            v_prev2=float(state.get("v_prev2", 0.0)),
+            pending_v=float(state.get("pending_v", 0.0)),
+            variance=float(state.get("variance", 0.0)),
+            chi2_threshold=float(state.get("chi2_threshold", 0.0)),
+            tau_ref_ns=int(state.get("tau_ref_ns", 0)),
+            pending_dt_ns=int(state.get("pending_dt_ns", 0)),
+            pending_nis=float(state.get("pending_nis", 0.0)),
+            gate_status=int(state.get("gate_status", 0)),
+            total_glints=int(state.get("total_glints", 0)),
+            total_steps=int(state.get("total_steps", 0)),
+            initialized=int(state.get("initialized", 0)),
+        )
+        sync_dict = state
+    else:
+        raise TypeError(f"state must be TriadMorseState or dict, got {type(state).__name__}")
+
+    if c_state.initialized == 0:
+        if c_state.variance <= 0.0:
+            c_state.variance = max(sigma_f * sigma_f, 1e-12)
+        if c_state.chi2_threshold <= 0.0:
+            c_state.chi2_threshold = 10.828
+        if c_state.tau_ref_ns == 0:
+            c_state.tau_ref_ns = 1_000_000_000
+
+    out_codes = np.zeros(n, dtype=np.int32)
+    if n > 0:
+        rc = lib.triad_morse_gate_step_1d_batch_f32(
+            ctypes.byref(c_state),
+            obs_c.ctypes.data_as(_C_FLOAT_P),
+            dt_ptr,
+            ctypes.c_size_t(n),
+            out_codes.ctypes.data_as(_C_INT32_P),
+        )
+        if rc != 0:
+            raise RuntimeError(f"triad_morse_gate_step_1d_batch_f32 failed with code {rc}")
+
+    if sync_dict is not None:
+        sync_dict.update(
+            {
+                "v_curr": float(c_state.v_curr),
+                "v_prev1": float(c_state.v_prev1),
+                "v_prev2": float(c_state.v_prev2),
+                "pending_v": float(c_state.pending_v),
+                "variance": float(c_state.variance),
+                "chi2_threshold": float(c_state.chi2_threshold),
+                "tau_ref_ns": int(c_state.tau_ref_ns),
+                "pending_dt_ns": int(c_state.pending_dt_ns),
+                "pending_nis": float(c_state.pending_nis),
+                "gate_status": int(c_state.gate_status),
+                "total_glints": int(c_state.total_glints),
+                "total_steps": int(c_state.total_steps),
+                "initialized": int(c_state.initialized),
+            }
+        )
+    return out_codes
+
+
+def _alloc_aligned_pathion_array(count: int) -> Tuple[np.ndarray, Any, Any]:
+    """Allocate a 64-byte aligned contiguous `(count, 32)` int16 view backed by a raw byte buffer."""
+    n_bytes = count * 64
+    raw = (ctypes.c_uint8 * (n_bytes + 63))()
+    addr = (ctypes.addressof(raw) + 63) & ~63
+    view = np.ctypeslib.as_array((ctypes.c_int16 * (count * TRIAD_PATHION_DIM)).from_address(addr))
+    view = view.reshape(count, TRIAD_PATHION_DIM)
+    ptr = ctypes.cast(ctypes.c_void_p(addr), _C_PATHION_P)
+    return view, ptr, raw
+
+
+def pathion_q88_mul(
+    a: Any,
+    b: Any,
+    *,
+    wrapping: bool = False,
+) -> np.ndarray:
+    """Multiply two 32D Cayley-Dickson Pathions in signed Q8.8 fixed-point (`int16[32]`)."""
+    a_arr = np.asarray(a, dtype=np.int16)
+    b_arr = np.asarray(b, dtype=np.int16)
+    if a_arr.shape != (TRIAD_PATHION_DIM,) or b_arr.shape != (TRIAD_PATHION_DIM,):
+        raise ValueError(
+            f"pathion_q88_mul requires (32,) int16 arrays (got {a_arr.shape} and {b_arr.shape})"
+        )
+    mode = TRIAD_PATHION_Q88_WRAPPING if wrapping else TRIAD_PATHION_Q88_SATURATING
+    lib = load_native_library()
+
+    a_view, a_ptr, _a_raw = _alloc_aligned_pathion_array(1)
+    b_view, b_ptr, _b_raw = _alloc_aligned_pathion_array(1)
+    o_view, o_ptr, _o_raw = _alloc_aligned_pathion_array(1)
+    a_view[0] = a_arr
+    b_view[0] = b_arr
+
+    rc = lib.pathion_q88_mul(a_ptr, b_ptr, ctypes.c_uint32(mode), o_ptr)
+    if rc != 0:
+        raise RuntimeError(f"pathion_q88_mul failed with code {rc}")
+    return o_view[0].copy()
+
+
+def pathion_q88_batch_mul(
+    a_arr: Any,
+    b_arr: Any,
+    *,
+    wrapping: bool = False,
+) -> np.ndarray:
+    """Batch-multiply `(N, 32)` pairs of 32D Cayley-Dickson Pathions in signed Q8.8 fixed-point."""
+    a_in = np.asarray(a_arr, dtype=np.int16)
+    b_in = np.asarray(b_arr, dtype=np.int16)
+    if a_in.ndim != 2 or a_in.shape[1] != TRIAD_PATHION_DIM or b_in.shape != a_in.shape:
+        raise ValueError(
+            f"pathion_q88_batch_mul requires matching (N, 32) int16 arrays (got {a_in.shape} and {b_in.shape})"
+        )
+    count = a_in.shape[0]
+    if count == 0:
+        return np.zeros((0, TRIAD_PATHION_DIM), dtype=np.int16)
+
+    mode = TRIAD_PATHION_Q88_WRAPPING if wrapping else TRIAD_PATHION_Q88_SATURATING
+    lib = load_native_library()
+
+    a_view, a_ptr, _a_raw = _alloc_aligned_pathion_array(count)
+    b_view, b_ptr, _b_raw = _alloc_aligned_pathion_array(count)
+    o_view, o_ptr, _o_raw = _alloc_aligned_pathion_array(count)
+    a_view[:] = a_in
+    b_view[:] = b_in
+
+    rc = lib.pathion_q88_batch_mul(a_ptr, b_ptr, ctypes.c_size_t(count), ctypes.c_uint32(mode), o_ptr)
+    if rc != 0:
+        raise RuntimeError(f"pathion_q88_batch_mul failed with code {rc}")
+    return o_view.copy()
+
+
 def kelvin_mandel_so6_rotor(
     r_so3: np.ndarray,
     c_base: np.ndarray,
@@ -1493,21 +1700,52 @@ class NativeTriadArena:
         to the process-global static arena returned by ``triad_arena_global``.
     """
 
-    def __init__(self, use_global: bool = False) -> None:
+    def __init__(self, use_global: bool = False, *, lock_global: bool = False) -> None:
         self.lib = load_native_library()
         self._use_global = bool(use_global)
+        self._locked_global = False
         if self._use_global:
             self._raw_buf = None
-            self._ptr = self.lib.triad_arena_global()
+            if lock_global:
+                ptr = self.lib.triad_arena_global_try_lock()
+                if not ptr:
+                    raise RuntimeError(
+                        "GLOBAL_ARENA is currently locked by another thread; use NativeTriadArena(use_global=False)"
+                    )
+                self._ptr = ptr
+                self._locked_global = True
+            else:
+                self._ptr = self.lib.triad_arena_global()
             self._arena_ptr = self._ptr
             self._arena_struct = self._ptr.contents
         else:
-            self._raw_buf = (ctypes.c_uint8 * (ctypes.sizeof(TriadUniversalArena) + 63))()
+            sz = ctypes.sizeof(TriadUniversalArena)
+            self._raw_buf = (ctypes.c_uint8 * (sz + 63))()
             aligned_addr = (ctypes.addressof(self._raw_buf) + 63) & ~63
             self._arena_struct = TriadUniversalArena.from_address(aligned_addr)
             self._ptr = ctypes.pointer(self._arena_struct)
             self._arena_ptr = self._ptr
-            self.lib.triad_arena_init(self._ptr)
+            rc = self.lib.triad_arena_init_checked(self._ptr, ctypes.c_size_t(sz))
+            if rc != 0:
+                raise RuntimeError(f"triad_arena_init_checked failed with code {rc}")
+
+    def close(self) -> None:
+        """Release the atomic global arena lock if this instance acquired it."""
+        if self._locked_global:
+            self.lib.triad_arena_global_unlock(self._ptr)
+            self._locked_global = False
+
+    def __enter__(self) -> "NativeTriadArena":
+        return self
+
+    def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
+        self.close()
+
+    def __del__(self) -> None:
+        try:
+            self.close()
+        except Exception:
+            pass
 
     @property
     def address(self) -> int:

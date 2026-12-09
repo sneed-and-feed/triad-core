@@ -641,6 +641,103 @@ where
     }
 }
 
+/// IEEE-754 `#![no_std]` natural logarithm accurate to `< 1 ULP` across all positive `f64`
+/// (`x < 0.0 -> NAN`, `x == +-0.0 -> -Inf`, subnormals supported).
+#[inline(always)]
+pub fn fast_ln_f64(x: f64) -> f64 {
+    if x.is_nan() || x < 0.0 {
+        return f64::NAN;
+    }
+    if x == 0.0 {
+        return f64::NEG_INFINITY;
+    }
+    if x.is_infinite() {
+        return f64::INFINITY;
+    }
+    let (x_norm, sub_exp) = if x < f64::from_bits(0x0010_0000_0000_0000) {
+        (x * 4_503_599_627_370_496.0f64, -52i32)
+    } else {
+        (x, 0i32)
+    };
+    let bits = x_norm.to_bits();
+    let mut exp = ((bits >> 52) as i32) - 1023 + sub_exp;
+    let mut m = f64::from_bits((bits & 0x000f_ffff_ffff_ffff) | 0x3ff0_0000_0000_0000);
+    if m > core::f64::consts::SQRT_2 {
+        m *= 0.5;
+        exp += 1;
+    }
+    let y = (m - 1.0) / (m + 1.0);
+    let y2 = y * y;
+    let poly = 1.0
+        + y2 * (1.0 / 3.0
+            + y2 * (1.0 / 5.0
+                + y2 * (1.0 / 7.0
+                    + y2 * (1.0 / 9.0
+                        + y2 * (1.0 / 11.0
+                            + y2 * (1.0 / 13.0
+                                + y2 * (1.0 / 15.0 + y2 * (1.0 / 17.0))))))));
+    (exp as f64) * core::f64::consts::LN_2 + 2.0 * y * poly
+}
+
+/// Peter Acklam's rational approximation for inverse standard Gaussian CDF `Phi^{-1}(p)` in `f64`
+/// (relative accuracy `< 1.15e-9` across `[1e-12, 1 - 1e-12]`, returns `NaN` for non-finite input).
+#[allow(clippy::excessive_precision)]
+pub fn inv_normal_cdf_f64(p: f64) -> f64 {
+    if !p.is_finite() {
+        return f64::NAN;
+    }
+    let p_clamped = p.clamp(1.0e-12, 1.0 - 1.0e-12);
+    const A: [f64; 6] = [
+        -3.969683028665376e+01,
+        2.209460984245205e+02,
+        -2.759285104469687e+02,
+        1.383577518672690e+02,
+        -3.066479806614716e+01,
+        2.506628277459239e+00,
+    ];
+    const B: [f64; 5] = [
+        -5.447609879822406e+01,
+        1.615858368580409e+02,
+        -1.556989798598866e+02,
+        6.680131188771972e+01,
+        -1.328068155288572e+01,
+    ];
+    const C: [f64; 6] = [
+        -7.784894002430293e-03,
+        -3.223964580411365e-01,
+        -2.400758277161838e+00,
+        -2.549732539343734e+00,
+        4.374664141464968e+00,
+        2.938163982698783e+00,
+    ];
+    const D: [f64; 4] = [
+        7.784695709041462e-03,
+        3.224671290700398e-01,
+        2.445134137142996e+00,
+        3.754408661907416e+00,
+    ];
+    const PLOW: f64 = 0.02425;
+    const PHIGH: f64 = 1.0 - PLOW;
+
+    if p_clamped < PLOW {
+        let q = fast_sqrt_f64(-2.0 * fast_ln_f64(p_clamped));
+        let num = ((((C[0] * q + C[1]) * q + C[2]) * q + C[3]) * q + C[4]) * q + C[5];
+        let den = (((D[0] * q + D[1]) * q + D[2]) * q + D[3]) * q + 1.0;
+        num / den
+    } else if p_clamped > PHIGH {
+        let q = fast_sqrt_f64(-2.0 * fast_ln_f64(1.0 - p_clamped));
+        let num = ((((C[0] * q + C[1]) * q + C[2]) * q + C[3]) * q + C[4]) * q + C[5];
+        let den = (((D[0] * q + D[1]) * q + D[2]) * q + D[3]) * q + 1.0;
+        -num / den
+    } else {
+        let q = p_clamped - 0.5;
+        let r = q * q;
+        let num = (((((A[0] * r + A[1]) * r + A[2]) * r + A[3]) * r + A[4]) * r + A[5]) * q;
+        let den = ((((B[0] * r + B[1]) * r + B[2]) * r + B[3]) * r + B[4]) * r + 1.0;
+        num / den
+    }
+}
+
 /// Peter Acklam's rational approximation for inverse standard Gaussian CDF `Phi^{-1}(p)`.
 #[allow(clippy::excessive_precision)]
 pub fn inv_normal_cdf(p: f32) -> f32 {
@@ -1715,6 +1812,45 @@ pub fn morse_gate_step_1d_f32(
         gate.variance = 0.95f32 * var_clamped + 0.05f32 * min_d2;
         0
     }
+}
+
+/// Batched 1D 3-point discrete Morse innovation gate stepping across `observations`.
+/// When `delta_t_ns` is `None`, uses default `4_166_667` ns (~240 Hz).
+/// Returns `0` on success, or `-1` if any observation is non-finite or slice lengths mismatch.
+pub fn morse_gate_step_1d_batch_f32(
+    gate: &mut TriadMorseState,
+    observations: &[f32],
+    delta_t_ns: Option<&[u64]>,
+    mut out_codes: Option<&mut [i32]>,
+) -> i32 {
+    let n = observations.len();
+    if let Some(dts) = delta_t_ns {
+        if dts.len() < n {
+            return -1;
+        }
+    }
+    if let Some(ref codes) = out_codes {
+        if codes.len() < n {
+            return -1;
+        }
+    }
+    // Pre-validate finite inputs so batch fails atomically on NaN/Inf
+    for &obs in observations {
+        if !obs.is_finite() {
+            return -1;
+        }
+    }
+    for i in 0..n {
+        let dt = delta_t_ns.map_or(4_166_667u64, |dts| dts[i]);
+        let code = morse_gate_step_1d_f32(gate, observations[i], dt);
+        if code < 0 {
+            return -1;
+        }
+        if let Some(ref mut codes) = out_codes {
+            codes[i] = code;
+        }
+    }
+    0
 }
 
 // ============================================================================

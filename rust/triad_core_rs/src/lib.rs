@@ -70,15 +70,21 @@ extern "C" {}
 #[cfg(any(feature = "std", test))]
 extern crate std;
 
+pub mod pathion;
 pub mod safe_core;
 mod simd;
 
 // Re-export pure numerical and mathematical utilities at crate root for API compatibility.
+pub use pathion::{
+    cd_basis_sign, cd_mul_recursive_i64, pathion_q88_mul as pathion_q88_mul_safe,
+    pathion_q88_mul_recursive, PathionQ88, PATHION_DIM, PATHION_Q88_ONE, PATHION_Q88_SATURATING,
+    PATHION_Q88_WRAPPING,
+};
 pub use safe_core::{
     abs_f32, abs_f64, build_kelvin_mandel_so6_rotor_matrix_f32,
     build_kelvin_mandel_so6_rotor_matrix_f64, exact_sphere_norm_ulp_polish, fast_acos, fast_atan2,
-    fast_cos, fast_exp, fast_ln, fast_log10, fast_sin, fast_sqrt_scalar_f32, fast_sqrt_scalar_f64,
-    inv_normal_cdf, shell_sort_by, sort_256, ulp_add,
+    fast_cos, fast_exp, fast_ln, fast_ln_f64, fast_log10, fast_sin, fast_sqrt_scalar_f32,
+    fast_sqrt_scalar_f64, inv_normal_cdf, inv_normal_cdf_f64, shell_sort_by, sort_256, ulp_add,
 };
 pub use simd::{fast_sqrt, fast_sqrt_f64, simd_dot_16, simd_dot_16_scalar};
 
@@ -796,6 +802,8 @@ struct SyncArena(core::cell::UnsafeCell<TriadUniversalArena>);
 unsafe impl Sync for SyncArena {}
 
 static GLOBAL_ARENA: SyncArena = SyncArena(core::cell::UnsafeCell::new(TriadUniversalArena::new()));
+static GLOBAL_ARENA_LOCK: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
 
 // ============================================================================
 // FFI Defensive Boundary Helpers
@@ -1758,6 +1766,247 @@ pub extern "C" fn triad_arena_global() -> *mut TriadUniversalArena {
 #[no_mangle]
 pub extern "C" fn triad_universal_arena_global() -> *mut TriadUniversalArena {
     GLOBAL_ARENA.0.get()
+}
+
+/// Returns required byte alignment of [`TriadUniversalArena`] (`64` bytes).
+#[no_mangle]
+pub extern "C" fn triad_arena_align_bytes() -> usize {
+    core::mem::align_of::<TriadUniversalArena>()
+}
+
+/// Checked caller-owned arena initializer: validates non-null, 64-byte alignment, and
+/// `capacity_bytes >= sizeof(TriadUniversalArena)` before zero-initializing in-place.
+/// Returns `0` on success, `-1` on invalid arguments.
+///
+/// # Safety
+/// `arena` must point to at least `capacity_bytes` writable bytes if non-null.
+#[no_mangle]
+pub unsafe extern "C" fn triad_arena_init_checked(
+    arena: *mut TriadUniversalArena,
+    capacity_bytes: usize,
+) -> i32 {
+    if arena.is_null()
+        || ((arena as usize) & 63) != 0
+        || capacity_bytes < core::mem::size_of::<TriadUniversalArena>()
+    {
+        return -1;
+    }
+    TriadUniversalArena::init_in_place(arena);
+    0
+}
+
+/// Non-blocking atomic lock for exclusive multi-threaded checkout of the process-global arena.
+/// Returns a valid pointer to `GLOBAL_ARENA` on acquisition, or `NULL` if currently locked.
+#[no_mangle]
+pub extern "C" fn triad_arena_global_try_lock() -> *mut TriadUniversalArena {
+    use core::sync::atomic::Ordering;
+    if GLOBAL_ARENA_LOCK
+        .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+        .is_ok()
+    {
+        GLOBAL_ARENA.0.get()
+    } else {
+        core::ptr::null_mut()
+    }
+}
+
+/// Releases the atomic lock acquired via [`triad_arena_global_try_lock`].
+/// Returns `0` on success, or `-1` if `arena` does not match the global arena or was not locked.
+#[no_mangle]
+pub extern "C" fn triad_arena_global_unlock(arena: *mut TriadUniversalArena) -> i32 {
+    use core::sync::atomic::Ordering;
+    if arena.is_null() || arena != GLOBAL_ARENA.0.get() {
+        return -1;
+    }
+    if GLOBAL_ARENA_LOCK
+        .compare_exchange(true, false, Ordering::Release, Ordering::Relaxed)
+        .is_ok()
+    {
+        0
+    } else {
+        -1
+    }
+}
+
+// ============================================================================
+// Bridge 2 C-ABI Exports: Acklam Phi^{-1}, Batched 1D Morse & PathionQ88
+// ============================================================================
+
+/// Evaluates Peter Acklam's inverse standard normal CDF `Phi^{-1}(p)` in `f32`
+/// (evaluated in `f64` for `< 1e-6` accuracy; returns `NaN` for non-finite `p`).
+#[no_mangle]
+pub extern "C" fn triad_inv_normal_cdf_f32(p: f32) -> f32 {
+    if !p.is_finite() {
+        return f32::NAN;
+    }
+    safe_core::inv_normal_cdf_f64((p as f64).clamp(1.0e-7, 1.0 - 1.0e-7)) as f32
+}
+
+/// Evaluates Peter Acklam's inverse standard normal CDF `Phi^{-1}(p)` in `f64`
+/// (relative accuracy `< 1.15e-9` across `[1e-12, 1 - 1e-12]`; returns `NaN` for non-finite `p`).
+#[no_mangle]
+pub extern "C" fn triad_inv_normal_cdf_f64(p: f64) -> f64 {
+    safe_core::inv_normal_cdf_f64(p)
+}
+
+/// Batched 1D 3-point discrete Morse innovation gate stepping across `count` observations.
+/// `delta_t_ns` may be `NULL` (defaults to `4_166_667` ns per step); `out_codes` may be `NULL`.
+///
+/// # Safety
+/// `gate` must be a valid aligned pointer to [`TriadMorseState`]. When `count > 0`, `observations`
+/// must be aligned and readable for `count` floats; non-null `delta_t_ns` / `out_codes` must be
+/// aligned, valid for `count` elements, and non-overlapping with `gate` or `out_codes`.
+#[no_mangle]
+pub unsafe extern "C" fn triad_morse_gate_step_1d_batch_f32(
+    gate: *mut TriadMorseState,
+    observations: *const f32,
+    delta_t_ns: *const u64,
+    count: usize,
+    out_codes: *mut i32,
+) -> i32 {
+    if gate.is_null()
+        || !gate.is_aligned()
+        || !ptr_aligned_or_null(observations)
+        || !ptr_aligned_or_null(delta_t_ns)
+        || !ptr_mut_aligned_or_null(out_codes)
+    {
+        return -1;
+    }
+    if count == 0 {
+        return 0;
+    }
+    if observations.is_null() {
+        return -1;
+    }
+    let Some(obs_bytes) = count.checked_mul(core::mem::size_of::<f32>()) else {
+        return -1;
+    };
+    let Some(dt_bytes) = count.checked_mul(core::mem::size_of::<u64>()) else {
+        return -1;
+    };
+    let Some(out_bytes) = count.checked_mul(core::mem::size_of::<i32>()) else {
+        return -1;
+    };
+    if obs_bytes > isize::MAX as usize
+        || dt_bytes > isize::MAX as usize
+        || out_bytes > isize::MAX as usize
+    {
+        return -1;
+    }
+    let gate_addr = gate as usize;
+    let gate_bytes = core::mem::size_of::<TriadMorseState>();
+    let obs_addr = observations as usize;
+    if byte_ranges_overlap(gate_addr, gate_bytes, obs_addr, obs_bytes) {
+        return -1;
+    }
+    if !delta_t_ns.is_null()
+        && byte_ranges_overlap(gate_addr, gate_bytes, delta_t_ns as usize, dt_bytes)
+    {
+        return -1;
+    }
+    if !out_codes.is_null() {
+        let out_addr = out_codes as usize;
+        if byte_ranges_overlap(gate_addr, gate_bytes, out_addr, out_bytes)
+            || byte_ranges_overlap(obs_addr, obs_bytes, out_addr, out_bytes)
+            || (!delta_t_ns.is_null()
+                && byte_ranges_overlap(delta_t_ns as usize, dt_bytes, out_addr, out_bytes))
+        {
+            return -1;
+        }
+    }
+
+    let obs_slice = core::slice::from_raw_parts(observations, count);
+    let dt_slice = if delta_t_ns.is_null() {
+        None
+    } else {
+        Some(core::slice::from_raw_parts(delta_t_ns, count))
+    };
+    let out_slice = if out_codes.is_null() {
+        None
+    } else {
+        Some(core::slice::from_raw_parts_mut(out_codes, count))
+    };
+    safe_core::morse_gate_step_1d_batch_f32(&mut *gate, obs_slice, dt_slice, out_slice)
+}
+
+/// Multiplies two 64B-aligned 32D Cayley-Dickson Pathions in fixed-point `Q8.8` (`i16x32`).
+/// `mode == 0` (`PATHION_Q88_SATURATING`), `mode == 1` (`PATHION_Q88_WRAPPING`).
+/// Safe when `out` aliases `a` or `b`.
+///
+/// # Safety
+/// `a`, `b`, and `out` must be non-null, 64-byte aligned pointers to [`PathionQ88`].
+#[no_mangle]
+pub unsafe extern "C" fn pathion_q88_mul(
+    a: *const PathionQ88,
+    b: *const PathionQ88,
+    mode: u32,
+    out: *mut PathionQ88,
+) -> i32 {
+    if a.is_null()
+        || b.is_null()
+        || out.is_null()
+        || !a.is_aligned()
+        || !b.is_aligned()
+        || !out.is_aligned()
+        || (mode != PATHION_Q88_SATURATING && mode != PATHION_Q88_WRAPPING)
+    {
+        return -1;
+    }
+    let a_val = *a;
+    let b_val = *b;
+    *out = pathion::pathion_q88_mul(&a_val, &b_val, mode);
+    0
+}
+
+/// Batch-multiplies `count` pairs of 64B-aligned 32D Cayley-Dickson Pathions (`Q8.8`).
+/// `out_arr` may equal `a_arr` or `b_arr` for exact elementwise in-place updates, or be disjoint.
+///
+/// # Safety
+/// When `count > 0`, `a_arr`, `b_arr`, and `out_arr` must be valid 64-byte aligned pointers to
+/// `count` [`PathionQ88`] structs.
+#[no_mangle]
+pub unsafe extern "C" fn pathion_q88_batch_mul(
+    a_arr: *const PathionQ88,
+    b_arr: *const PathionQ88,
+    count: usize,
+    mode: u32,
+    out_arr: *mut PathionQ88,
+) -> i32 {
+    if mode != PATHION_Q88_SATURATING && mode != PATHION_Q88_WRAPPING {
+        return -1;
+    }
+    if count == 0 {
+        return 0;
+    }
+    if a_arr.is_null()
+        || b_arr.is_null()
+        || out_arr.is_null()
+        || !a_arr.is_aligned()
+        || !b_arr.is_aligned()
+        || !out_arr.is_aligned()
+    {
+        return -1;
+    }
+    let Some(bytes) = count.checked_mul(core::mem::size_of::<PathionQ88>()) else {
+        return -1;
+    };
+    if bytes > isize::MAX as usize {
+        return -1;
+    }
+    let out_addr = out_arr as usize;
+    let a_addr = a_arr as usize;
+    let b_addr = b_arr as usize;
+    let partial_overlap_a = a_addr != out_addr && byte_ranges_overlap(a_addr, bytes, out_addr, bytes);
+    let partial_overlap_b = b_addr != out_addr && byte_ranges_overlap(b_addr, bytes, out_addr, bytes);
+    if partial_overlap_a || partial_overlap_b {
+        return -1;
+    }
+    for i in 0..count {
+        let a_val = *a_arr.add(i);
+        let b_val = *b_arr.add(i);
+        *out_arr.add(i) = pathion::pathion_q88_mul(&a_val, &b_val, mode);
+    }
+    0
 }
 
 // ============================================================================
@@ -2960,6 +3209,234 @@ mod tests {
                     core::ptr::null_mut()
                 ),
                 0
+            );
+        }
+    }
+
+    #[test]
+    fn test_bridge2_inv_normal_cdf_morse_batch_and_arena_lock() {
+        // 1. Acklam inv_normal_cdf f32 and f64 accuracy
+        let cases: [(f64, f64); 8] = [
+            (0.01, -2.3263478740408408),
+            (0.10, -1.2815515655446004),
+            (0.50, 0.0),
+            (0.75, 0.6744897501960817),
+            (0.90, 1.2815515655446004),
+            (0.92, 1.4050715603096329),
+            (0.95, 1.6448536269514722),
+            (0.99, 2.3263478740408408),
+        ];
+        for (p, exact) in cases {
+            let z64 = triad_inv_normal_cdf_f64(p);
+            let z32 = triad_inv_normal_cdf_f32(p as f32) as f64;
+            assert!(
+                (z64 - exact).abs() < 1e-8,
+                "inv_normal_cdf_f64({p})={z64} vs {exact}"
+            );
+            assert!(
+                (z32 - exact).abs() < 1e-5,
+                "inv_normal_cdf_f32({p})={z32} vs {exact}"
+            );
+        }
+        assert!(triad_inv_normal_cdf_f32(f32::NAN).is_nan());
+        assert!(triad_inv_normal_cdf_f64(f64::INFINITY).is_nan());
+
+        // 2. Batched 1D Morse gate bit-exact parity with scalar stepping
+        let obs = [0.0f32, 0.01, 5.0, 0.01, 0.02, 6.0, 6.01, 6.02];
+        let dts = [4_166_667u64; 8];
+        let mut st_single = TriadMorseState {
+            variance: 0.05 * 0.05,
+            chi2_threshold: 25.0,
+            tau_ref_ns: 1_000_000_000,
+            ..TriadMorseState::default()
+        };
+        let mut st_batch = st_single;
+        let mut codes_single = [0i32; 8];
+        let mut codes_batch = [0i32; 8];
+        for i in 0..obs.len() {
+            codes_single[i] = unsafe { morse_gate_step_1d_f32(&mut st_single, obs[i], dts[i]) };
+        }
+        let rc = unsafe {
+            triad_morse_gate_step_1d_batch_f32(
+                &mut st_batch,
+                obs.as_ptr(),
+                dts.as_ptr(),
+                obs.len(),
+                codes_batch.as_mut_ptr(),
+            )
+        };
+        assert_eq!(rc, 0);
+        assert_eq!(codes_single, codes_batch);
+        assert_eq!(st_single.total_glints, st_batch.total_glints);
+        assert_eq!(st_single.total_steps, st_batch.total_steps);
+        assert_eq!(st_batch.total_glints, 1);
+        assert_eq!(st_batch.total_steps, 1);
+
+        // 3. Atomic GLOBAL_ARENA try_lock / unlock + checked caller-owned init
+        assert_eq!(triad_arena_align_bytes(), 64);
+        let locked = triad_arena_global_try_lock();
+        assert!(!locked.is_null());
+        assert!(triad_arena_global_try_lock().is_null());
+        assert_eq!(triad_arena_global_unlock(core::ptr::null_mut()), -1);
+        assert_eq!(triad_arena_global_unlock(locked), 0);
+        assert_eq!(triad_arena_global_unlock(locked), -1);
+
+        let mut boxed = std::boxed::Box::<TriadUniversalArena>::new_uninit();
+        unsafe {
+            assert_eq!(triad_arena_init_checked(boxed.as_mut_ptr(), 128), -1);
+            assert_eq!(
+                triad_arena_init_checked(boxed.as_mut_ptr(), triad_arena_size_bytes()),
+                0
+            );
+            let arena = boxed.assume_init();
+            assert_eq!(arena.stiffness_so3_r[0], 1.0);
+        }
+    }
+
+    #[test]
+    fn test_bridge2_pathion_q88_algebra_and_simd_parity() {
+        assert_eq!(core::mem::size_of::<PathionQ88>(), 64);
+        assert_eq!(core::mem::align_of::<PathionQ88>(), 64);
+
+        // 1. Identity e_0 * e_k = e_k * e_0 = e_k, e_k^2 = -e_0, anticommutativity for k != j > 0
+        let one = PathionQ88::one();
+        let neg_one = PathionQ88 {
+            lanes: {
+                let mut l = [0i16; 32];
+                l[0] = -PATHION_Q88_ONE;
+                l
+            },
+        };
+        for k in 0..32usize {
+            let ek = PathionQ88::basis(k);
+            assert_eq!(pathion::pathion_q88_mul(&one, &ek, PATHION_Q88_SATURATING), ek);
+            assert_eq!(pathion::pathion_q88_mul(&ek, &one, PATHION_Q88_SATURATING), ek);
+            if k > 0 {
+                assert_eq!(
+                    pathion::pathion_q88_mul(&ek, &ek, PATHION_Q88_SATURATING),
+                    neg_one
+                );
+            }
+            for j in (k + 1)..32usize {
+                let ej = PathionQ88::basis(j);
+                let p_kj = pathion::pathion_q88_mul(&ek, &ej, PATHION_Q88_SATURATING);
+                let p_jk = pathion::pathion_q88_mul(&ej, &ek, PATHION_Q88_SATURATING);
+                if k > 0 {
+                    assert_eq!(p_kj.lanes[k ^ j], -p_jk.lanes[k ^ j]);
+                }
+                assert_eq!(p_kj, pathion::pathion_q88_mul_recursive(&ek, &ej, PATHION_Q88_SATURATING));
+            }
+        }
+
+        // 2. Hamilton quaternion subalgebra: e1*e2=e3, e2*e3=e1, e3*e1=e2
+        assert_eq!(
+            pathion::pathion_q88_mul(&PathionQ88::basis(1), &PathionQ88::basis(2), PATHION_Q88_SATURATING),
+            PathionQ88::basis(3)
+        );
+        assert_eq!(
+            pathion::pathion_q88_mul(&PathionQ88::basis(2), &PathionQ88::basis(3), PATHION_Q88_SATURATING),
+            PathionQ88::basis(1)
+        );
+        assert_eq!(
+            pathion::pathion_q88_mul(&PathionQ88::basis(3), &PathionQ88::basis(1), PATHION_Q88_SATURATING),
+            PathionQ88::basis(2)
+        );
+
+        // 3. Exact SIMD vs textbook recursive Cayley-Dickson parity across random + extreme inputs
+        let mut seed: u64 = 0x5EED_CAFE_2026_0032;
+        let mut next_i16 = |range: i16| -> i16 {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            let raw = ((seed >> 33) as i32 % (2 * (range as i32) + 1)) - (range as i32);
+            raw as i16
+        };
+
+        // Include extreme i16::MIN / i16::MAX saturation & wrapping test
+        let extreme_a = PathionQ88 { lanes: [i16::MIN; 32] };
+        let extreme_b = PathionQ88 { lanes: [i16::MIN; 32] };
+        assert_eq!(
+            pathion::pathion_q88_mul(&extreme_a, &extreme_b, PATHION_Q88_SATURATING),
+            pathion::pathion_q88_mul_recursive(&extreme_a, &extreme_b, PATHION_Q88_SATURATING)
+        );
+        assert_eq!(
+            pathion::pathion_q88_mul(&extreme_a, &extreme_b, PATHION_Q88_WRAPPING),
+            pathion::pathion_q88_mul_recursive(&extreme_a, &extreme_b, PATHION_Q88_WRAPPING)
+        );
+
+        // Conjugate anti-automorphism (x * y)* == y* * x* (in exact non-overflowing range)
+        let n_trials = if cfg!(miri) { 8 } else { 64 };
+        for _ in 0..n_trials {
+            let mut a = PathionQ88::zero();
+            let mut b = PathionQ88::zero();
+            for k in 0..32 {
+                a.lanes[k] = next_i16(512);
+                b.lanes[k] = next_i16(512);
+            }
+            let simd_sat = pathion::pathion_q88_mul(&a, &b, PATHION_Q88_SATURATING);
+            let rec_sat = pathion::pathion_q88_mul_recursive(&a, &b, PATHION_Q88_SATURATING);
+            assert_eq!(simd_sat, rec_sat);
+
+            let simd_wrap = pathion::pathion_q88_mul(&a, &b, PATHION_Q88_WRAPPING);
+            let rec_wrap = pathion::pathion_q88_mul_recursive(&a, &b, PATHION_Q88_WRAPPING);
+            assert_eq!(simd_wrap, rec_wrap);
+
+            // Exact integer check: (a*b)* == b* * a* (using multiples of 256 so >> 8 is exact)
+            let mut ai = PathionQ88::zero();
+            let mut bi = PathionQ88::zero();
+            for k in 0..32 {
+                ai.lanes[k] = (next_i16(3)) * 256;
+                bi.lanes[k] = (next_i16(3)) * 256;
+            }
+            let lhs = pathion::pathion_q88_mul(&ai, &bi, PATHION_Q88_SATURATING).conj_saturating();
+            let rhs = pathion::pathion_q88_mul(
+                &bi.conj_saturating(),
+                &ai.conj_saturating(),
+                PATHION_Q88_SATURATING,
+            );
+            assert_eq!(lhs, rhs);
+        }
+
+        // 4. Classic Sedenion/Pathion zero-divisor witness (e_3 + e_10) * (e_6 - e_15) == 0
+        //    Verify non-zero factors exist with exact zero product in 16D/32D Cayley-Dickson!
+        let mut zd_a = PathionQ88::zero();
+        zd_a.lanes[3] = PATHION_Q88_ONE;
+        zd_a.lanes[10] = PATHION_Q88_ONE;
+        let mut zd_b = PathionQ88::zero();
+        zd_b.lanes[6] = PATHION_Q88_ONE;
+        // Check sign of e3*e6 vs e10*e15 to choose the exact cancellation sign for this doubling convention
+        let s1 = cd_basis_sign(32, 3, 6);
+        let s2 = cd_basis_sign(32, 10, 15);
+        zd_b.lanes[15] = if s1 == s2 { -PATHION_Q88_ONE } else { PATHION_Q88_ONE };
+        let zd_prod = pathion::pathion_q88_mul(&zd_a, &zd_b, PATHION_Q88_SATURATING);
+        assert_eq!(zd_prod, PathionQ88::zero());
+
+        // 5. C-ABI pathion_q88_mul & pathion_q88_batch_mul (including in-place aliasing)
+        let a_arr = [zd_a, PathionQ88::basis(1), PathionQ88::basis(7)];
+        let b_arr = [zd_b, PathionQ88::basis(2), PathionQ88::basis(7)];
+        let mut out_arr = [PathionQ88::zero(); 3];
+        unsafe {
+            assert_eq!(
+                pathion_q88_batch_mul(
+                    a_arr.as_ptr(),
+                    b_arr.as_ptr(),
+                    3,
+                    PATHION_Q88_SATURATING,
+                    out_arr.as_mut_ptr()
+                ),
+                0
+            );
+            assert_eq!(out_arr[0], PathionQ88::zero());
+            assert_eq!(out_arr[1], PathionQ88::basis(3));
+            assert_eq!(out_arr[2], neg_one);
+
+            let mut aliased = PathionQ88::basis(1);
+            assert_eq!(
+                pathion_q88_mul(&aliased, &PathionQ88::basis(2), PATHION_Q88_SATURATING, &mut aliased),
+                0
+            );
+            assert_eq!(aliased, PathionQ88::basis(3));
+            assert_eq!(
+                pathion_q88_mul(&aliased, &aliased, 99, &mut aliased),
+                -1
             );
         }
     }
