@@ -3429,13 +3429,25 @@ mod tests {
             assert_eq!(out_arr[2], neg_one);
 
             let mut aliased = PathionQ88::basis(1);
+            let aliased_ptr = core::ptr::addr_of_mut!(aliased);
             assert_eq!(
-                pathion_q88_mul(&aliased, &PathionQ88::basis(2), PATHION_Q88_SATURATING, &mut aliased),
+                pathion_q88_mul(
+                    aliased_ptr as *const PathionQ88,
+                    &PathionQ88::basis(2),
+                    PATHION_Q88_SATURATING,
+                    aliased_ptr,
+                ),
                 0
             );
             assert_eq!(aliased, PathionQ88::basis(3));
+            let aliased_ptr2 = core::ptr::addr_of_mut!(aliased);
             assert_eq!(
-                pathion_q88_mul(&aliased, &aliased, 99, &mut aliased),
+                pathion_q88_mul(
+                    aliased_ptr2 as *const PathionQ88,
+                    aliased_ptr2 as *const PathionQ88,
+                    99,
+                    aliased_ptr2,
+                ),
                 -1
             );
         }

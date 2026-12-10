@@ -1067,8 +1067,8 @@ unsafe fn pathion_q88_accum_avx2(
 
     let mut out = [0i64; 32];
     let out_ptr = out.as_mut_ptr() as *mut __m256i;
-    for k in 0..8usize {
-        _mm256_storeu_si256(out_ptr.add(k), acc[k]);
+    for (k, &vec) in acc.iter().enumerate() {
+        _mm256_storeu_si256(out_ptr.add(k), vec);
     }
     out
 }
