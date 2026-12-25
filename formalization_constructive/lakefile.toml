@@ -1,0 +1,16 @@
+name = "triad_constructive"
+version = "0.1.2"
+defaultTargets = ["TriadFixedPoint", "export_triad_vectors"]
+
+[leanOptions]
+autoImplicit = false
+relaxedAutoImplicit = false
+
+[[lean_lib]]
+name = "TriadFixedPoint"
+srcDir = "."
+
+[[lean_exe]]
+name = "export_triad_vectors"
+root = "ExportTriadVectors"
+srcDir = "."

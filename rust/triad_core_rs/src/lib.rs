@@ -22,11 +22,12 @@
 //! 7. Pairwise byte-disjoint, 64-byte aligned static arena `< 1.2 MB` (`894,912 B <= 1,258,291 B`) with zero heap
 //!    allocations (Theorem 2.11).
 
-#![cfg_attr(not(any(feature = "std", test)), no_std)]
+#![cfg_attr(not(any(feature = "std", test, kani)), no_std)]
 
 #[cfg(all(
     not(feature = "std"),
     not(test),
+    not(kani),
     not(feature = "external-panic-handler")
 ))]
 #[panic_handler]
@@ -56,6 +57,7 @@ fn panic(_info: &core::panic::PanicInfo) -> ! {
 #[cfg(all(
     not(feature = "std"),
     not(test),
+    not(kani),
     not(feature = "external-panic-handler"),
     not(windows),
     not(target_arch = "wasm32")
@@ -63,16 +65,18 @@ fn panic(_info: &core::panic::PanicInfo) -> ! {
 #[export_name = "rust_eh_personality"]
 pub extern "C" fn triad_eh_personality() {}
 
-#[cfg(all(not(feature = "std"), not(test), target_vendor = "apple"))]
+#[cfg(all(not(feature = "std"), not(test), not(kani), target_vendor = "apple"))]
 #[link(name = "System")]
 extern "C" {}
 
-#[cfg(any(feature = "std", test))]
+#[cfg(any(feature = "std", test, kani))]
 extern crate std;
 
 pub mod pathion;
 pub mod safe_core;
 mod simd;
+#[cfg(kani)]
+mod kani_c_abi;
 
 // Re-export pure numerical and mathematical utilities at crate root for API compatibility.
 pub use pathion::{
@@ -3307,7 +3311,8 @@ mod tests {
                 l
             },
         };
-        for k in 0..32usize {
+        let basis_limit = if cfg!(miri) { 8usize } else { 32usize };
+        for k in 0..basis_limit {
             let ek = PathionQ88::basis(k);
             assert_eq!(pathion::pathion_q88_mul(&one, &ek, PATHION_Q88_SATURATING), ek);
             assert_eq!(pathion::pathion_q88_mul(&ek, &one, PATHION_Q88_SATURATING), ek);
@@ -3317,7 +3322,7 @@ mod tests {
                     neg_one
                 );
             }
-            for j in (k + 1)..32usize {
+            for j in (k + 1)..basis_limit {
                 let ej = PathionQ88::basis(j);
                 let p_kj = pathion::pathion_q88_mul(&ek, &ej, PATHION_Q88_SATURATING);
                 let p_jk = pathion::pathion_q88_mul(&ej, &ek, PATHION_Q88_SATURATING);
@@ -3451,5 +3456,105 @@ mod tests {
                 -1
             );
         }
+    }
+
+    #[test]
+    fn test_lean436_golden_vectors_parity() {
+        // Zero-dependency parser verifying all 320 constructive Lean 4.36 golden vectors
+        // (280 PathionQ88 + 40 Morse integer vectors + arena geometry constants) exported by
+        // `formalization_constructive/ExportTriadVectors.lean`.
+        const RAW: &str = include_str!("../../../results/triad_golden_vectors.json");
+
+        fn parse_i64_field(line: &str, key: &str) -> i64 {
+            let pat = std::format!("\"{}\":", key);
+            let start = line.find(&pat).expect("missing integer key") + pat.len();
+            let rest = line[start..].trim_start();
+            let end = rest
+                .find(|c: char| !c.is_ascii_digit() && c != '-')
+                .unwrap_or(rest.len());
+            rest[..end].parse::<i64>().expect("valid i64")
+        }
+
+        fn parse_i16_arr32(line: &str, key: &str) -> [i16; 32] {
+            let pat = std::format!("\"{}\":[", key);
+            let start = line.find(&pat).expect("missing array key") + pat.len();
+            let rest = &line[start..];
+            let end = rest.find(']').expect("closing bracket");
+            let mut out = [0i16; 32];
+            let mut count = 0usize;
+            for tok in rest[..end].split(',') {
+                out[count] = tok.trim().parse::<i16>().expect("valid i16 lane");
+                count += 1;
+            }
+            assert_eq!(count, 32);
+            out
+        }
+
+        // 1. Arena geometry parity
+        assert_eq!(
+            parse_i64_field(RAW, "triad_universal_arena_bytes") as usize,
+            core::mem::size_of::<TriadUniversalArena>()
+        );
+        let expected_total = parse_i64_field(RAW, "total_vectors") as usize;
+        assert!(expected_total >= 250, "expected >= 250 golden vectors");
+
+        let mut pathion_checked = 0usize;
+        let mut morse_checked = 0usize;
+
+        for line in RAW.lines() {
+            let trimmed = line.trim();
+            if trimmed.contains("\"expected_out\":[") {
+                // Under Miri, verify representative basis/boundary/fuzz vectors to avoid
+                // interpreting 45k decimal string parses; normal `cargo test` verifies all 280!
+                #[cfg(miri)]
+                let should_check = pathion_checked < 4 || pathion_checked == 100 || pathion_checked == 279;
+                #[cfg(not(miri))]
+                let should_check = true;
+
+                if should_check {
+                    let mode = parse_i64_field(trimmed, "mode") as u32;
+                    let a = PathionQ88 {
+                        lanes: parse_i16_arr32(trimmed, "a"),
+                    };
+                    let b = PathionQ88 {
+                        lanes: parse_i16_arr32(trimmed, "b"),
+                    };
+                    let expected_out = PathionQ88 {
+                        lanes: parse_i16_arr32(trimmed, "expected_out"),
+                    };
+                    let expected_conj = PathionQ88 {
+                        lanes: parse_i16_arr32(trimmed, "expected_conj_a"),
+                    };
+                    let got_simd = pathion::pathion_q88_mul(&a, &b, mode);
+                    assert_eq!(got_simd, expected_out, "SIMD/table mismatch at vector {}", pathion_checked);
+                    let got_rec = pathion::pathion_q88_mul_recursive(&a, &b, mode);
+                    assert_eq!(got_rec, expected_out, "recursive mismatch at vector {}", pathion_checked);
+                    assert_eq!(a.conj_saturating(), expected_conj, "conj mismatch at vector {}", pathion_checked);
+                }
+                pathion_checked += 1;
+            } else if trimmed.contains("\"i_morse\":") {
+                #[cfg(miri)]
+                let should_check_morse = morse_checked < 6 || morse_checked == 39;
+                #[cfg(not(miri))]
+                let should_check_morse = true;
+
+                if should_check_morse {
+                    let vp = parse_i64_field(trimmed, "v_prev") as i128;
+                    let vc = parse_i64_field(trimmed, "v_curr") as i128;
+                    let vn = parse_i64_field(trimmed, "v_next") as i128;
+                    let expected_im = parse_i64_field(trimmed, "i_morse") as i128;
+                    let expected_ext = trimmed.contains("\"is_strict_extremum\":true");
+                    let im = (vc - vp) * (vc - vn);
+                    assert_eq!(im, expected_im, "morse product mismatch at vector {}", morse_checked);
+                    let is_ext = (vc > vp && vc > vn) || (vc < vp && vc < vn);
+                    assert_eq!(im > 0, expected_ext);
+                    assert_eq!(is_ext, expected_ext);
+                }
+                morse_checked += 1;
+            }
+        }
+
+        assert!(pathion_checked >= 250, "expected >= 250 pathion vectors, got {}", pathion_checked);
+        assert_eq!(pathion_checked + morse_checked, expected_total);
     }
 }

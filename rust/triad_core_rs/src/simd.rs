@@ -4,7 +4,7 @@
 //! bounds-validated slices) so that [`crate::safe_core`] (`#![forbid(unsafe_code)]`) can invoke
 //! hardware-accelerated leaf loops without containing a single `unsafe` block.
 //!
-//! Under Miri (`#[cfg(miri)]`), only operations unsupported by Miri (such as x86_64 `__cpuid`
+//! Under Miri (`#[cfg(any(miri, kani))]`), only operations unsupported by Miri (such as x86_64 `__cpuid`
 //! inline assembly) fall back to the scalar path so all pointer and slice accesses remain fully
 //! checked for UB.
 
@@ -17,16 +17,16 @@ use crate::safe_core::abs_f32;
 #[cfg(target_arch = "x86_64")]
 #[inline(always)]
 pub(crate) fn has_avx2_fma() -> bool {
-    #[cfg(miri)]
+    #[cfg(any(miri, kani))]
     {
         // Miri does not support inline assembly used by `core::arch::x86_64::__cpuid`.
         false
     }
-    #[cfg(all(not(miri), target_feature = "avx2", target_feature = "fma"))]
+    #[cfg(all(not(any(miri, kani)), target_feature = "avx2", target_feature = "fma"))]
     {
         true
     }
-    #[cfg(all(not(miri), not(all(target_feature = "avx2", target_feature = "fma"))))]
+    #[cfg(all(not(any(miri, kani)), not(all(target_feature = "avx2", target_feature = "fma"))))]
     {
         use core::sync::atomic::{AtomicU8, Ordering};
         // 0 = unprobed, 1 = unavailable, 2 = AVX2+FMA+OS_YMM available
@@ -45,7 +45,7 @@ pub(crate) fn has_avx2_fma() -> bool {
 
 #[cfg(all(
     target_arch = "x86_64",
-    not(miri),
+    not(any(miri, kani)),
     not(all(target_feature = "avx2", target_feature = "fma"))
 ))]
 #[target_feature(enable = "xsave")]
@@ -55,7 +55,7 @@ unsafe fn read_xcr0() -> u64 {
 
 #[cfg(all(
     target_arch = "x86_64",
-    not(miri),
+    not(any(miri, kani)),
     not(all(target_feature = "avx2", target_feature = "fma"))
 ))]
 unsafe fn probe_avx2_fma_cpuid() -> bool {
@@ -93,28 +93,31 @@ pub fn fast_sqrt(x: f32) -> f32 {
     if !x.is_finite() {
         return x;
     }
-    #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+    #[cfg(all(not(kani), target_arch = "x86_64", target_feature = "sse2"))]
     // SAFETY: `sse2` target feature is statically enabled.
     unsafe {
         use core::arch::x86_64::*;
         _mm_cvtss_f32(_mm_sqrt_ss(_mm_set_ss(x)))
     }
-    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+    #[cfg(all(not(kani), target_arch = "aarch64", target_feature = "neon"))]
     // SAFETY: `neon` target feature is statically enabled on AArch64.
     unsafe {
         use core::arch::aarch64::*;
         vgetq_lane_f32::<0>(vsqrtq_f32(vdupq_n_f32(x)))
     }
-    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+    #[cfg(all(not(kani), target_arch = "wasm32", target_feature = "simd128"))]
     {
         use core::arch::wasm32::*;
         f32x4_extract_lane::<0>(f32x4_sqrt(f32x4_splat(x)))
     }
-    #[cfg(not(any(
-        all(target_arch = "x86_64", target_feature = "sse2"),
-        all(target_arch = "aarch64", target_feature = "neon"),
-        all(target_arch = "wasm32", target_feature = "simd128")
-    )))]
+    #[cfg(any(
+        kani,
+        not(any(
+            all(target_arch = "x86_64", target_feature = "sse2"),
+            all(target_arch = "aarch64", target_feature = "neon"),
+            all(target_arch = "wasm32", target_feature = "simd128")
+        ))
+    ))]
     {
         crate::safe_core::fast_sqrt_scalar_f32(x)
     }
@@ -129,28 +132,31 @@ pub fn fast_sqrt_f64(x: f64) -> f64 {
     if !x.is_finite() {
         return x;
     }
-    #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+    #[cfg(all(not(kani), target_arch = "x86_64", target_feature = "sse2"))]
     // SAFETY: `sse2` target feature is statically enabled.
     unsafe {
         use core::arch::x86_64::*;
         _mm_cvtsd_f64(_mm_sqrt_sd(_mm_setzero_pd(), _mm_set_sd(x)))
     }
-    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+    #[cfg(all(not(kani), target_arch = "aarch64", target_feature = "neon"))]
     // SAFETY: `neon` target feature is statically enabled on AArch64.
     unsafe {
         use core::arch::aarch64::*;
         vgetq_lane_f64::<0>(vsqrtq_f64(vdupq_n_f64(x)))
     }
-    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+    #[cfg(all(not(kani), target_arch = "wasm32", target_feature = "simd128"))]
     {
         use core::arch::wasm32::*;
         f64x2_extract_lane::<0>(f64x2_sqrt(f64x2_splat(x)))
     }
-    #[cfg(not(any(
-        all(target_arch = "x86_64", target_feature = "sse2"),
-        all(target_arch = "aarch64", target_feature = "neon"),
-        all(target_arch = "wasm32", target_feature = "simd128")
-    )))]
+    #[cfg(any(
+        kani,
+        not(any(
+            all(target_arch = "x86_64", target_feature = "sse2"),
+            all(target_arch = "aarch64", target_feature = "neon"),
+            all(target_arch = "wasm32", target_feature = "simd128")
+        ))
+    ))]
     {
         crate::safe_core::fast_sqrt_scalar_f64(x)
     }
@@ -190,7 +196,7 @@ unsafe fn simd_dot_16_avx2_fma(a: &[f32; 16], b: &[f32; 16]) -> f32 {
 /// Quad-SIMD 16-element `f32` dot product (AVX2+FMA / SSE2 / NEON FMA / WASM32 SIMD128 / Scalar).
 #[inline(always)]
 pub fn simd_dot_16(a: &[f32; 16], b: &[f32; 16]) -> f32 {
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(not(kani), target_arch = "x86_64"))]
     {
         if has_avx2_fma() {
             // SAFETY: `has_avx2_fma()` verified AVX2+FMA+OSXSAVE; `a` and `b` are `[f32; 16]`.
@@ -216,7 +222,7 @@ pub fn simd_dot_16(a: &[f32; 16], b: &[f32; 16]) -> f32 {
             simd_dot_16_scalar(a, b)
         }
     }
-    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+    #[cfg(all(not(kani), target_arch = "aarch64", target_feature = "neon"))]
     // SAFETY: `neon` is statically enabled; `a` and `b` have 16 elements.
     unsafe {
         use core::arch::aarch64::*;
@@ -226,7 +232,7 @@ pub fn simd_dot_16(a: &[f32; 16], b: &[f32; 16]) -> f32 {
         let acc2 = vfmaq_f32(p2, vld1q_f32(a.as_ptr().add(12)), vld1q_f32(b.as_ptr().add(12)));
         vaddvq_f32(vaddq_f32(acc1, acc2))
     }
-    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+    #[cfg(all(not(kani), target_arch = "wasm32", target_feature = "simd128"))]
     // SAFETY: `simd128` is statically enabled; `a` and `b` have 16 elements (`v128_load` supports unaligned).
     unsafe {
         use core::arch::wasm32::*;
@@ -252,11 +258,14 @@ pub fn simd_dot_16(a: &[f32; 16], b: &[f32; 16]) -> f32 {
             + f32x4_extract_lane::<2>(sum)
             + f32x4_extract_lane::<3>(sum)
     }
-    #[cfg(not(any(
-        target_arch = "x86_64",
-        all(target_arch = "aarch64", target_feature = "neon"),
-        all(target_arch = "wasm32", target_feature = "simd128")
-    )))]
+    #[cfg(any(
+        kani,
+        not(any(
+            target_arch = "x86_64",
+            all(target_arch = "aarch64", target_feature = "neon"),
+            all(target_arch = "wasm32", target_feature = "simd128")
+        ))
+    ))]
     {
         simd_dot_16_scalar(a, b)
     }
@@ -400,7 +409,7 @@ pub(crate) fn beltrami_interior_span(
         .as_deref_mut()
         .map_or(core::ptr::null_mut(), |s| s.as_mut_ptr());
 
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(not(kani), target_arch = "x86_64"))]
     {
         if has_avx2_fma() && x + 8 <= x_end {
             // SAFETY: Bounds verified above (`r{0,1,2} + x_end < frame.len()` and `x >= 1`,
@@ -479,7 +488,7 @@ pub(crate) fn beltrami_interior_span(
         }
     }
 
-    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+    #[cfg(all(not(kani), target_arch = "aarch64", target_feature = "neon"))]
     // SAFETY: Bounds verified above and `neon` is statically enabled.
     unsafe {
         use core::arch::aarch64::*;
@@ -545,7 +554,7 @@ pub(crate) fn beltrami_interior_span(
         }
     }
 
-    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+    #[cfg(all(not(kani), target_arch = "wasm32", target_feature = "simd128"))]
     // SAFETY: Bounds verified above and `simd128` is statically enabled.
     unsafe {
         use core::arch::wasm32::*;
@@ -741,7 +750,7 @@ pub(crate) fn write_spike_span(
     let spike_ptr = spike_out.as_mut_ptr();
     let mut idx = 0usize;
 
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(not(kani), target_arch = "x86_64"))]
     {
         if has_avx2_fma() && count >= 8 {
             // SAFETY: Slice lengths >= `count` verified above and AVX2+FMA verified.
@@ -769,7 +778,7 @@ pub(crate) fn write_spike_span(
             }
         }
     }
-    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+    #[cfg(all(not(kani), target_arch = "aarch64", target_feature = "neon"))]
     if prev_ptr.is_null() {
         // SAFETY: Slice lengths >= `count` verified above and `neon` is statically enabled.
         unsafe {
@@ -786,7 +795,7 @@ pub(crate) fn write_spike_span(
             }
         }
     }
-    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+    #[cfg(all(not(kani), target_arch = "wasm32", target_feature = "simd128"))]
     if prev_ptr.is_null() {
         // SAFETY: Slice lengths >= `count` verified above and `simd128` is statically enabled.
         unsafe {
@@ -895,7 +904,7 @@ pub(crate) fn continuity_clutter_span(
         .map_or(core::ptr::null_mut(), |s| s.as_mut_ptr());
     let mut i = 0usize;
 
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(not(kani), target_arch = "x86_64"))]
     {
         if has_avx2_fma() && count >= 8 {
             // SAFETY: Slice lengths >= `count` verified above and AVX2+FMA verified.
@@ -930,7 +939,7 @@ pub(crate) fn continuity_clutter_span(
             }
         }
     }
-    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+    #[cfg(all(not(kani), target_arch = "aarch64", target_feature = "neon"))]
     // SAFETY: Slice lengths >= `count` verified above and `neon` is statically enabled.
     unsafe {
         use core::arch::aarch64::*;
@@ -959,7 +968,7 @@ pub(crate) fn continuity_clutter_span(
             i += 4;
         }
     }
-    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+    #[cfg(all(not(kani), target_arch = "wasm32", target_feature = "simd128"))]
     // SAFETY: Slice lengths >= `count` verified above and `simd128` is statically enabled.
     unsafe {
         use core::arch::wasm32::*;
@@ -1004,7 +1013,7 @@ pub(crate) fn continuity_clutter_span(
 // Bridge 2: Quad-SIMD 32D Cayley-Dickson Pathion Q8.8 Bilinear Accumulator
 // ============================================================================
 
-#[cfg(all(target_arch = "x86_64", not(miri)))]
+#[cfg(all(target_arch = "x86_64", not(any(miri, kani))))]
 #[target_feature(enable = "avx2")]
 unsafe fn pathion_q88_accum_avx2(
     a: &[i16; 32],
@@ -1082,7 +1091,7 @@ pub(crate) fn pathion_q88_accum_i64(
     b: &[i16; 32],
     signs: &[[i32; 32]; 32],
 ) -> [i64; 32] {
-    #[cfg(all(target_arch = "x86_64", not(miri)))]
+    #[cfg(all(target_arch = "x86_64", not(any(miri, kani))))]
     {
         if has_avx2_fma() {
             // SAFETY: Fixed-size `[i16; 32]` & `[[i32; 32]; 32]` references and AVX2 verified.

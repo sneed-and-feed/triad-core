@@ -1,12 +1,16 @@
-import Mathlib.Analysis.SpecialFunctions.Pow.Real
-import Mathlib.Analysis.SpecialFunctions.Trigonometric.Basic
-import Mathlib.Algebra.BigOperators.Fin
+module
+
+public import Mathlib.Analysis.SpecialFunctions.Pow.Real
+public import Mathlib.Analysis.SpecialFunctions.Trigonometric.Basic
+public import Mathlib.Algebra.BigOperators.Fin
 import Mathlib.Tactic.FinCases
 import Mathlib.Tactic.Linarith
 import Mathlib.Tactic.LinearCombination
 import Mathlib.Tactic.NormNum
 import Mathlib.Tactic.Positivity
 import Mathlib.Tactic.Ring
+
+public section
 
 /-!
 # TriadCore: Standalone Proof-Carrying Core Primitives (Theorems 2.1–2.11)
@@ -542,7 +546,7 @@ lemma kelvinMandelDipRotor_orthonormal (θ : ℝ) :
         Nat.one_mod, Nat.reduceMod, Nat.mod_succ, zero_mul, add_zero, zero_add] <;>
       fin_cases b <;>
       simp only [mul_zero, add_zero, Fin.mk.injEq, Nat.reduceEqDiff, ↓reduceIte] <;>
-      ring_nf <;> (try simp only [hs2]) <;> try linarith [h2, h4]
+      ring_nf <;> (try simp only [hs2]) <;> linarith [h2, h4]
   have h_tr : ∀ a b : Fin 6, kelvinMandelDipRotor θ a b = kelvinMandelDipRotor (-θ) b a := by
     intro a b; fin_cases a <;> fin_cases b <;> simp [kelvinMandelDipRotor]
   exact ⟨h_row θ, fun k l => by simpa only [h_tr] using h_row (-θ) k l,
@@ -928,43 +932,21 @@ lemma cayleyRank2Vec_cayley_eq {n : ℕ} (α : ℝ) (u v x : Fin n → ℝ)
     cayleyRank2Vec α u v x i - skewRank2Apply α u v (cayleyRank2Vec α u v x) i =
       x i + skewRank2Apply α u v x i := by
   have hvu : shellInner v u = 0 := by
-    calc shellInner v u = shellInner u v := Finset.sum_congr rfl fun k _ => mul_comm _ _
-      _ = 0 := huv
+    rw [show shellInner v u = shellInner u v from Finset.sum_congr rfl fun _ _ => mul_comm _ _, huv]
   have huy : shellInner u (cayleyRank2Vec α u v x) =
-      ((1 - α ^ 2) / (1 + α ^ 2)) * shellInner u x +
-      ((2 * α) / (1 + α ^ 2)) * shellInner v x := by
-    change shellInner u (fun k => x k +
-      (((1 - α ^ 2) / (1 + α ^ 2) - 1) * shellInner u x + ((2 * α) / (1 + α ^ 2)) * shellInner v x) * u k +
-      (-((2 * α) / (1 + α ^ 2)) * shellInner u x + ((1 - α ^ 2) / (1 + α ^ 2) - 1) * shellInner v x) * v k) = _
+      ((1 - α ^ 2) / (1 + α ^ 2)) * shellInner u x + ((2 * α) / (1 + α ^ 2)) * shellInner v x := by
+    unfold cayleyRank2Vec
     rw [shellInner_add_smul2, show shellInner u u = shellEnergy u from rfl, hu, huv]; ring
   have hvy : shellInner v (cayleyRank2Vec α u v x) =
-      -((2 * α) / (1 + α ^ 2)) * shellInner u x +
-      ((1 - α ^ 2) / (1 + α ^ 2)) * shellInner v x := by
-    change shellInner v (fun k => x k +
-      (((1 - α ^ 2) / (1 + α ^ 2) - 1) * shellInner u x + ((2 * α) / (1 + α ^ 2)) * shellInner v x) * u k +
-      (-((2 * α) / (1 + α ^ 2)) * shellInner u x + ((1 - α ^ 2) / (1 + α ^ 2) - 1) * shellInner v x) * v k) = _
+      -((2 * α) / (1 + α ^ 2)) * shellInner u x + ((1 - α ^ 2) / (1 + α ^ 2)) * shellInner v x := by
+    unfold cayleyRank2Vec
     rw [shellInner_add_smul2, hvu, show shellInner v v = shellEnergy v from rfl, hv]; ring
   have hd : 1 + α ^ 2 ≠ 0 := by positivity
   have hc_id : (1 - α ^ 2) / (1 + α ^ 2) - 1 + α * ((2 * α) / (1 + α ^ 2)) = 0 := by
-    apply mul_right_cancel₀ hd
-    calc ((1 - α ^ 2) / (1 + α ^ 2) - 1 + α * ((2 * α) / (1 + α ^ 2))) * (1 + α ^ 2)
-      _ = (1 - α ^ 2) / (1 + α ^ 2) * (1 + α ^ 2) - (1 + α ^ 2) +
-          α * ((2 * α) / (1 + α ^ 2) * (1 + α ^ 2)) := by ring
-      _ = (1 - α ^ 2) - (1 + α ^ 2) + α * (2 * α) := by
-          rw [div_mul_cancel₀ _ hd, div_mul_cancel₀ _ hd]
-      _ = 0 * (1 + α ^ 2) := by ring
+    field_simp [hd]; ring
   have hs_id : (2 * α) / (1 + α ^ 2) - α * ((1 - α ^ 2) / (1 + α ^ 2)) = α := by
-    apply mul_right_cancel₀ hd
-    calc ((2 * α) / (1 + α ^ 2) - α * ((1 - α ^ 2) / (1 + α ^ 2))) * (1 + α ^ 2)
-      _ = (2 * α) / (1 + α ^ 2) * (1 + α ^ 2) -
-          α * ((1 - α ^ 2) / (1 + α ^ 2) * (1 + α ^ 2)) := by ring
-      _ = 2 * α - α * (1 - α ^ 2) := by
-          rw [div_mul_cancel₀ _ hd, div_mul_cancel₀ _ hd]
-      _ = α * (1 + α ^ 2) := by ring
-  unfold skewRank2Apply
-  rw [huy, hvy]
-  unfold cayleyRank2Vec
-  dsimp only
+    field_simp [hd]; ring
+  unfold skewRank2Apply; rw [huy, hvy]; unfold cayleyRank2Vec; dsimp only
   linear_combination
     (shellInner u x * u i + shellInner v x * v i) * hc_id +
     (shellInner v x * u i - shellInner u x * v i) * hs_id
@@ -977,17 +959,13 @@ lemma cayleyRank2Vec_preserves_energy {n : ℕ} (α : ℝ) (u v x : Fin n → �
     (hu : shellEnergy u = 1) (hv : shellEnergy v = 1) (huv : shellInner u v = 0) :
     shellEnergy (cayleyRank2Vec α u v x) = shellEnergy x := by
   let y := cayleyRank2Vec α u v x
-  have h_diff : ∀ i : Fin n, y i - x i = skewRank2Apply α u v (fun k => y k + x k) i := fun i => by
+  have h_eq : (fun i => y i - x i) = skewRank2Apply α u v (fun k => y k + x k) := funext fun i => by
     have hcay := cayleyRank2Vec_cayley_eq α u v x hu hv huv i
-    unfold skewRank2Apply at hcay ⊢
-    rw [shellInner_add u y x, shellInner_add v y x]; linarith
-  have h_en : shellEnergy y - shellEnergy x =
-      shellInner (fun i => y i + x i) (fun i => y i - x i) := by
+    unfold skewRank2Apply at hcay ⊢; rw [shellInner_add u y x, shellInner_add v y x]; linarith
+  have h_en : shellEnergy y - shellEnergy x = shellInner (fun i => y i + x i) (fun i => y i - x i) := by
     unfold shellEnergy shellInner; rw [← Finset.sum_sub_distrib]
     exact Finset.sum_congr rfl fun i _ => by ring
-  have h_orth := skewRank2Apply_orth α u v (fun k => y k + x k)
-  have h_eq : (fun i => y i - x i) = skewRank2Apply α u v (fun k => y k + x k) := funext h_diff
-  linarith [h_en, h_eq ▸ h_orth]
+  linarith [h_en, h_eq ▸ skewRank2Apply_orth α u v (fun k => y k + x k)]
 
 lemma cayleyRank2Mat_mulVec {n : ℕ} (α : ℝ) (u v x : Fin n → ℝ) (i : Fin n) :
     (∑ j : Fin n, cayleyRank2Mat α u v i j * x j) = cayleyRank2Vec α u v x i := by
@@ -1007,15 +985,13 @@ lemma cayleyRank2Vec_preserves_inner {n : ℕ} (α : ℝ) (u v x z : Fin n → �
   have h_add : cayleyRank2Vec α u v (fun k => x k + z k) =
       fun i => cayleyRank2Vec α u v x i + cayleyRank2Vec α u v z i := funext fun i => by
     unfold cayleyRank2Vec; dsimp only; rw [shellInner_add u x z, shellInner_add v x z]; ring
-  have h_pol : ∀ p q : Fin n → ℝ,
+  have h_pol (p q : Fin n → ℝ) :
       shellEnergy (fun i => p i + q i) = shellEnergy p + 2 * shellInner p q + shellEnergy q := by
-    intro p q; unfold shellEnergy shellInner
-    simp only [← Finset.sum_add_distrib, Finset.mul_sum]
+    unfold shellEnergy shellInner; simp only [← Finset.sum_add_distrib, Finset.mul_sum]
     exact Finset.sum_congr rfl fun i _ => by ring
-  have he_xz := cayleyRank2Vec_preserves_energy α u v (fun k => x k + z k) hu hv huv
-  have he_x := cayleyRank2Vec_preserves_energy α u v x hu hv huv
-  have he_z := cayleyRank2Vec_preserves_energy α u v z hu hv huv
-  rw [h_add, h_pol, h_pol] at he_xz
+  have he := cayleyRank2Vec_preserves_energy α u v (fun k => x k + z k) hu hv huv
+  rw [h_add, h_pol, h_pol, cayleyRank2Vec_preserves_energy α u v x hu hv huv,
+    cayleyRank2Vec_preserves_energy α u v z hu hv huv] at he
   linarith
 
 /-- **Theorem 2.10a₂ (`cayley_rank2_orthogonality_nd`)**:
@@ -1039,17 +1015,13 @@ theorem cayley_rank2_orthogonality_nd {n : ℕ} (α : ℝ) (u v x : Fin n → �
           cayleyRank2Vec_preserves_energy α u v x hu hv huv,
           cayleyRank2Mat_mulVec α u v x, fun j k => ?_⟩
   let e : Fin n → Fin n → ℝ := fun m l => if l = m then 1 else 0
-  have h_col : ∀ m i : Fin n, cayleyRank2Mat α u v i m = cayleyRank2Vec α u v (e m) i := by
-    intro m i
-    rw [← cayleyRank2Mat_mulVec α u v (e m) i]
-    simp [e]
-  have h_sum : (∑ i : Fin n, cayleyRank2Mat α u v i j * cayleyRank2Mat α u v i k) =
-      shellInner (cayleyRank2Vec α u v (e j)) (cayleyRank2Vec α u v (e k)) := by
-    unfold shellInner
-    exact Finset.sum_congr rfl fun i _ => by rw [h_col j i, h_col k i]
-  rw [h_sum, cayleyRank2Vec_preserves_inner α u v (e j) (e k) hu hv huv]
-  unfold shellInner
-  simp [e, eq_comm]
+  have h_col (m i : Fin n) : cayleyRank2Mat α u v i m = cayleyRank2Vec α u v (e m) i := by
+    rw [← cayleyRank2Mat_mulVec α u v (e m) i]; simp [e]
+  calc (∑ i : Fin n, cayleyRank2Mat α u v i j * cayleyRank2Mat α u v i k)
+      = shellInner (cayleyRank2Vec α u v (e j)) (cayleyRank2Vec α u v (e k)) :=
+          Finset.sum_congr rfl fun i _ => by rw [h_col j i, h_col k i]
+    _ = shellInner (e j) (e k) := cayleyRank2Vec_preserves_inner α u v (e j) (e k) hu hv huv
+    _ = if j = k then 1 else 0 := by simp [shellInner, e, eq_comm]
 
 /-! ### Theorem 2.10b: SE(2) Contact Sheaf Unilateral Non-Penetration & Moreau Projection -/
 
@@ -1114,24 +1086,17 @@ theorem contact_sheaf_moreau_projection (nx ny dvx dvy : ℝ)
     contactTangentCoboundary nx ny p.1 p.2 = contactTangentCoboundary nx ny dvx dvy ∧
     p.1 ^ 2 + p.2 ^ 2 ≤ dvx ^ 2 + dvy ^ 2 := by
   dsimp only
+  set p := contactUnilateralProject nx ny dvx dvy
   set vn := contactNormalCoboundary nx ny dvx dvy
-  have hp_n : contactNormalCoboundary nx ny
-      (contactUnilateralProject nx ny dvx dvy).1
-      (contactUnilateralProject nx ny dvx dvy).2 = vn - min 0 vn := by
-    unfold contactUnilateralProject
+  have hp_n : contactNormalCoboundary nx ny p.1 p.2 = vn - min 0 vn := by
     change nx * (dvx - min 0 vn * nx) + ny * (dvy - min 0 vn * ny) = vn - min 0 vn
     have hvn : nx * dvx + ny * dvy = vn := rfl
     linear_combination hvn - min 0 vn * h_unit
-  have hp_t : contactTangentCoboundary nx ny
-      (contactUnilateralProject nx ny dvx dvy).1
-      (contactUnilateralProject nx ny dvx dvy).2 = contactTangentCoboundary nx ny dvx dvy := by
-    unfold contactUnilateralProject contactTangentCoboundary; ring
+  have hp_t : contactTangentCoboundary nx ny p.1 p.2 = contactTangentCoboundary nx ny dvx dvy := by
+    simp only [p, contactUnilateralProject, contactTangentCoboundary]; ring
   refine ⟨by rw [hp_n]; linarith [min_le_right 0 vn], hp_t, ?_⟩
-  have h_orth_p := (contact_sheaf_non_penetration_invariant nx ny
-    (contactUnilateralProject nx ny dvx dvy).1
-    (contactUnilateralProject nx ny dvx dvy).2 h_unit).1
-  have h_orth_v := (contact_sheaf_non_penetration_invariant nx ny dvx dvy h_unit).1
-  rw [h_orth_p, h_orth_v, hp_n, hp_t]
+  rw [(contact_sheaf_non_penetration_invariant nx ny p.1 p.2 h_unit).1,
+      (contact_sheaf_non_penetration_invariant nx ny dvx dvy h_unit).1, hp_n, hp_t]
   rcases le_total 0 vn with hge | hle
   · rw [min_eq_left hge, sub_zero]
   · rw [min_eq_right hle, sub_self]; nlinarith [sq_nonneg vn]
