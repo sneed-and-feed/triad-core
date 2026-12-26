@@ -1,15 +1,15 @@
 # triad-core: Proof-Carrying Lie-Group Integration & Discrete Morse Kernel
 
 [![CI Matrix](https://github.com/sneed-and-feed/triad-core/actions/workflows/ci.yml/badge.svg)](https://github.com/sneed-and-feed/triad-core/actions/workflows/ci.yml)
-[![Lean 4 Formalization](https://img.shields.io/badge/Lean_4-1%2C198_LOC_%7C_0_sorry-00f0ff.svg?style=flat-square)](formalization/TriadCore.lean)
+[![Lean 4.36 Formalization](https://img.shields.io/badge/Lean_4.36-0_sorry_%7C_320_Golden_Vectors-00f0ff.svg?style=flat-square)](formalization/TriadCore.lean)
+[![Verus + Kani](https://img.shields.io/badge/Verus_97_Verified_%7C_Kani_17%2F17_(34_C--ABI)-00c853.svg?style=flat-square)](rust/triad_verus)
 [![Rust no_std](https://img.shields.io/badge/Rust-%23!%5Bno__std%5D_Quad--SIMD-b844ff.svg?style=flat-square)](rust/triad_core_rs)
-[![Tier 1 Verified](https://img.shields.io/badge/Tier_1-Miri_0_UB_%7C_17_PBT_%7C_8%2F8_Mutants-00c853.svg?style=flat-square)](rust/triad_core_rs/tests/pbt_invariants.rs)
 [![BCM2712 Cache Sim](https://img.shields.io/badge/BCM2712_Cache_Sim-0.0280%25_LLd_Miss_(%3C0.05%25)-ffb800.svg?style=flat-square)](results/bcm2712_cache_receipts.json)
 [![License](https://img.shields.io/badge/License-CC0--1.0_Public_Domain-lightgrey.svg?style=flat-square)](LICENSE)
 
-`triad-core` is a deterministic, real-time numerical kernel for invariant-preserving Lie-group integration on $\mathbb{S}^{C-1}$, $\mathrm{SO}(16)$, $\mathrm{SO}(6)$, and $\mathrm{SE}(2)$, paired with causal 3-point discrete Morse outlier gating inside `< 874 KB` (`894,912 B` / `873.94 KB`, `24` cache-line-aligned partitions) of 64-byte-aligned static SRAM with `0` dynamic heap allocations, a `0.0280%` (`0.02797%` exact) simulated LLd miss rate in a 50M-reference cache simulation against Broadcom BCM2712 geometry (not measured on physical Raspberry Pi 5 hardware), machine-checked Lean 4 proofs (`0 sorry`), and Tier 1 Rust assurance (`#![forbid(unsafe_code)]` safe core, `17` Lean-theorem PBT invariants, `0` Miri UB, and `8/8` mutation kill rate).
+`triad-core` is a deterministic, real-time numerical kernel for invariant-preserving Lie-group integration on $\mathbb{S}^{C-1}$, $\mathrm{SO}(16)$, $\mathrm{SO}(6)$, and $\mathrm{SE}(2)$, paired with 32D `PathionQ88` fixed-point algebra and causal 3-point discrete Morse outlier gating inside `< 874 KB` (`894,912 B` / `873.94 KB`, `24` cache-line-aligned partitions) of 64-byte-aligned static SRAM with `0` dynamic heap allocations, a `0.0280%` (`0.02797%` exact) simulated LLd miss rate in a 50M-reference cache simulation against Broadcom BCM2712 geometry (not measured on physical Raspberry Pi 5 hardware), machine-checked **Lean 4.36** proofs (`0 sorry`, plus zero-Mathlib `formalization_constructive/` exporting `320` golden vectors), **Verus** unbounded fixed-point proofs (`97 verified, 0 errors`, `320/320` compiled parity), **Kani CBMC** C-ABI verification (`17/17` harnesses across all `34/34` exported C-ABI symbols), and Tier 1 Rust assurance (`#![forbid(unsafe_code)]` safe core, `17` unit + `17` PBT invariants, `34/34` Miri `0` UB, and `8/8` mutation kill rate).
 
-- **Zero External Dependencies in Core & Studio**: `#![no_std]` Rust (`rust/triad_core_rs`: `#![forbid(unsafe_code)]` `src/safe_core.rs`, isolated `src/simd.rs`, thin defensive C-ABI shims in `src/lib.rs`), freestanding ANSI C99/C11 (`include/triad_core.h`), and the single-file offline HTML5 3D Canvas & Telemetry Studio (`studio/triad_core_studio.html`) require zero third-party runtime crates, allocators, or network calls.
+- **Zero External Dependencies in Core & Studio**: `#![no_std]` Rust (`rust/triad_core_rs`: `#![forbid(unsafe_code)]` `src/safe_core.rs`, isolated `src/simd.rs`, thin defensive C-ABI shims in `src/lib.rs`, `#[cfg(kani)]` harnesses in `src/kani_c_abi.rs`), freestanding ANSI C99/C11 (`include/triad_core.h`), and the single-file offline HTML5 3D Canvas & Telemetry Studio (`studio/triad_core_studio.html`) require zero third-party runtime crates, allocators, or network calls.
 - **`numpy`-Only Python Interface**: `TriadCoreEngine(backend="auto")` dispatches automatically via zero-copy `ctypes` to the compiled Rust SIMD C-ABI shared library (`17.16x` geometric-mean speedup over vectorized NumPy, up to `56.00x`), with a pure-NumPy reference oracle fallback.
 
 ---
@@ -319,21 +319,28 @@ pub fn embedded_step(u: &[f32; 16], v: &mut [f32; 16]) -> Result<f32, i32> {
 Run every verification gate locally from a clean checkout:
 
 ```bash
-# 1. Machine-checked Lean 4 proofs (Theorems 2.1 - 2.11, 0 sorry)
-cd formalization && lake exe cache get && lake build && cd ..
+# 1. Machine-checked Lean 4.36 proofs (0 sorry, 0 warnings) + zero-Mathlib constructive golden vectors
+(cd formalization && lake exe cache get && lake build)
+(cd formalization_constructive && lake build && lake exe export_triad_vectors ../results/triad_golden_vectors.json)
 
-# 2. Rust Quad-SIMD release build, unit + theorem PBT tests (14 lib + 17 PBT), Miri 0-UB & WASM32 check
+# 2. Verus unbounded fixed-point proofs (97 verified, 0 errors) + compiled 320-vector parity
+bash scripts/run_triad_verus.sh
+
+# 3. Exhaustive C-ABI Kani CBMC harnesses (17/17 covering all 34/34 symbols in triad_core.h)
+cargo kani --manifest-path rust/triad_core_rs/Cargo.toml
+
+# 4. Rust Quad-SIMD release build, unit + theorem PBT tests (17 lib + 17 PBT), Miri 0-UB & WASM32 check
 cargo test --manifest-path rust/triad_core_rs/Cargo.toml --release
 cargo +nightly miri test --manifest-path rust/triad_core_rs/Cargo.toml --lib
 cargo +nightly miri test --manifest-path rust/triad_core_rs/Cargo.toml --test pbt_invariants
 cargo build --manifest-path rust/triad_core_rs/Cargo.toml --no-default-features --release
 cargo check --manifest-path rust/triad_core_rs/Cargo.toml --target wasm32-unknown-unknown --no-default-features
 
-# 3. Editable Python install & strict native C-ABI parity test suite (24 tests)
+# 5. Editable Python install & strict native C-ABI parity test suite (25 tests)
 pip install -e ".[dev]"
 TRIAD_REQUIRE_NATIVE=1 pytest tests/test_triad_core.py -v
 
-# 4. Re-verify 6-vertical benchmarks, 50M-ref BCM2712 cache simulation & 22-rule GFM/KaTeX audit
+# 6. Re-verify 6-vertical benchmarks, 50M-ref BCM2712 cache simulation & 22-rule GFM/KaTeX audit
 triad-benchmark --no-write
 python scripts/verify_bcm2712_arena.py --no-write
 python scripts/audit_gfm_math.py README.md docs/INTEGRATION_GUIDE.md
@@ -347,19 +354,26 @@ python scripts/audit_gfm_math.py README.md docs/INTEGRATION_GUIDE.md
 triad-core/
 ├── .github/workflows/ci.yml           # Cross-platform Lean 4, Rust, WASM, C-ABI & pytest CI
 ├── docs/INTEGRATION_GUIDE.md          # Complete C99/C11, #![no_std] Rust & Python FFI manual
-├── formalization/TriadCore.lean       # Machine-checked Lean 4 formalization (1,198 LOC, 0 sorry)
+├── formalization/TriadCore.lean       # Machine-checked Lean 4.36 formalization (0 sorry, 0 warnings)
+├── formalization_constructive/        # Zero-Mathlib Lean 4.36 fixed-point proofs & 320-vector exporter
 ├── results/
-│   ├── bcm2712_cache_receipts.json    # 50M-ref BCM2712 cache simulation & 25-symbol binary audit
-│   └── triad_core_audit_summary.json  # 6-vertical equivalence & 50-trial SIMD microbenchmarks
-├── rust/triad_core_rs/
-│   ├── Cargo.toml                     # Zero-runtime-dependency #![no_std] crate manifest
-│   ├── include/triad_core.h           # Freestanding ANSI C99/C11/C++17 header (25 symbols)
-│   ├── src/lib.rs                     # 894,912 B static arena & hardened 25-symbol C-ABI shell
-│   ├── src/safe_core.rs               # #![forbid(unsafe_code)] pure safe-Rust operator core
-│   ├── src/simd.rs                    # Isolated Quad-SIMD leaf kernels (AVX2/SSE2/NEON/WASM128)
-│   └── tests/pbt_invariants.rs        # 17 Lean-theorem (2.1–2.11) & C-ABI property tests (Miri 0-UB)
+│   ├── bcm2712_cache_receipts.json    # 50M-ref BCM2712 cache simulation & binary audit
+│   ├── triad_core_audit_summary.json  # 6-vertical equivalence & 50-trial SIMD microbenchmarks
+│   └── triad_golden_vectors.json      # 320 deterministic Lean 4.36 golden vectors (PathionQ88 + Morse)
+├── rust/
+│   ├── triad_core_rs/
+│   │   ├── Cargo.toml                 # Zero-runtime-dependency #![no_std] crate manifest
+│   │   ├── include/triad_core.h       # Freestanding ANSI C99/C11/C++17 header (34 C-ABI symbols)
+│   │   ├── src/lib.rs                 # 894,912 B static arena & hardened C-ABI shell
+│   │   ├── src/safe_core.rs           # #![forbid(unsafe_code)] pure safe-Rust operator core
+│   │   ├── src/pathion.rs             # 32D PathionQ88 fixed-point Cayley-Dickson algebra
+│   │   ├── src/simd.rs                # Isolated Quad-SIMD leaf kernels (AVX2/SSE2/NEON/WASM128)
+│   │   ├── src/kani_c_abi.rs          # 17 #[cfg(kani)] CBMC harnesses covering 34/34 C-ABI symbols
+│   │   └── tests/pbt_invariants.rs    # 17 Lean-theorem (2.1–2.11) & C-ABI property tests (Miri 0-UB)
+│   └── triad_verus/                   # Standalone #![forbid(unsafe_code)] Verus proofs (97 verified)
 ├── scripts/
 │   ├── audit_gfm_math.py              # 22-rule GitHub-Flavored Markdown & KaTeX math linter
+│   ├── run_triad_verus.sh             # Verus unbounded proof + 320-vector compiled parity runner
 │   └── verify_bcm2712_arena.py        # Set-associative BCM2712 cache simulator & PE/ELF/Mach-O verifier
 ├── studio/triad_core_studio.html      # Offline Zero-Install HTML5 3D Canvas & Telemetry Studio
 ├── tests/test_triad_core.py           # Parameterized Python/Native parity & ABI test suite
